@@ -6,6 +6,14 @@
 
 [下载最新版本](https://github.com/javaboomBird/codex-gundam-themes/releases/latest) · [安装步骤](#安装)
 
+## 实际页面展示
+
+### 00 高达 · 浅色首页
+
+![00 高达浅色首页：四卡、输入区与 Trans-Am 体积光](docs/media/gundam-00-home-light.png)
+
+项目维护者提供的实际页面截图，展示浅色首页、两行两列任务卡、输入区，以及机体周围的 Trans-Am 光场。上方 GIF 为独立动效演示，这里展示主题在页面里的整体效果。
+
 ## 主题目录
 
 | 主题 | 目录 | 状态 |
