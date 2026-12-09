@@ -1,9 +1,10 @@
-00 Raiser · 双炉同步，非官方个人桌面主题。
-发布项目：https://github.com/javaboomBird/codex-gundam-00-theme
+00 Raiser · 双炉同步，Codex Gundam Themes 合集中的非官方个人桌面主题。
+发布项目：https://github.com/javaboomBird/codex-gundam-themes
 引擎：https://github.com/HeiGeAi/heige-codex-skin-studio
 规范代码来源：Wangnov/awesome-codex-skins，提交2472d4e8db4592768a303876b9bd152f6df12152。
 代码MIT与角色/画面素材使用范围分开，见LICENSE、ASSET-NOTICE.md和licenses/。
 主立绘、背景、四卡为AI辅助生成，提示词见GENERATION.json；Haro为自制SVG。
+README演示GIF：docs/media/gundam-00-transam.gif；GIF及其中嵌入素材不按MIT授权，沿用ASSET-NOTICE.md中的个人、非商业使用范围。
 不包含RX-78-2原版画面、参考视频或动画截图。
 构型参考：https://tamashiiweb.com/item/10336/ 、https://tamashiiweb.com/item/13050/
 动效参考：https://www.bilibili.com/video/BV1rN4y1Y7KZ/ 前10秒。

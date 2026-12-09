@@ -1,0 +1,53 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>高达主题 GIF 导出</title>
+<style>body{margin:20px;background:#101923;color:#edf5ff;font:14px/1.5 system-ui}canvas#output{display:block;width:min(100%,960px);height:auto}button,a{display:inline-block;margin:16px 12px 0 0;padding:10px 18px;color:#fff;background:#283f54;border:1px solid #607d93;border-radius:6px;font:inherit}#energy,svg,img{position:absolute;width:0;height:0;left:-10000px}#status{margin-top:12px}</style>
+<svg><defs><filter id="red" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="table" tableValues="0.035 0.43 0.90 1"/><feFuncG type="table" tableValues="0.006 0.028 0.20 0.78"/><feFuncB type="table" tableValues="0.018 0.12 0.33 0.82"/></feComponentTransfer></filter></defs></svg>
+<img id="hero" src="__HERO_DATA_URL__" alt="00 Raiser"><canvas id="energy"></canvas><canvas id="output" width="960" height="540" aria-label="GIF录制画面"></canvas>
+<button id="record">导出4秒预览</button><a id="download" hidden>下载录制文件</a><div id="status">正在准备</div>
+<script>__RENDERER_SOURCE__
+const output=document.getElementById('output'),ctx=output.getContext('2d'),hero=document.getElementById('hero'),status=document.getElementById('status');
+const renderer=createGnEnergyRenderer(document,document.getElementById('energy'),message=>status.textContent=message);
+const H=520,W=H*2/3,X=960-W-18,Y=10;
+renderer.resize(960,540,X,Y,W,H);
+let recording=false,downloadUrl=null;
+function frame(seconds){
+  renderer.setPaused(false);renderer.setPhase('transam',seconds*1000);renderer.setPaused(true);
+  ctx.fillStyle='#04111c';ctx.fillRect(0,0,960,540);
+  const background=ctx.createRadialGradient(760,290,20,760,290,570);background.addColorStop(0,'#193246');background.addColorStop(1,'#04111c');ctx.fillStyle=background;ctx.fillRect(0,0,960,540);
+  ctx.save();ctx.filter='url(#red)';ctx.drawImage(hero,X,Y,W,H);ctx.restore();
+  ctx.drawImage(document.getElementById('energy'),0,0,960,540);
+  ctx.fillStyle='#90b9cd';ctx.font='600 15px system-ui';ctx.fillText('FOR CODEX DESKTOP',42,54);
+  ctx.fillStyle='#f1f7fb';ctx.font='800 53px system-ui';ctx.fillText('GUNDAM',38,133);ctx.fillText('THEMES',38,190);
+  ctx.fillStyle='#ffb7cf';ctx.font='600 22px system-ui';ctx.fillText('00 RAISER · TRANS-AM',42,244);
+  ctx.fillStyle='#a8bfce';ctx.font='17px system-ui';ctx.fillText('双炉同步  /  体积流光  /  深浅主题',42,282);
+  ctx.fillStyle='#516d81';ctx.fillRect(42,314,285,1);
+  ctx.fillStyle='#9cb1bf';ctx.font='14px system-ui';ctx.fillText('双太阳炉释放的交叉粒子光场',42,347);
+  ctx.fillStyle='#708b9e';ctx.font='12px system-ui';ctx.fillText('同一渲染器的独立效果预览',42,505);
+}
+document.getElementById('record').onclick=()=>{
+  if(recording)return;
+  const mimeType='video/webm;codecs=vp9';
+  if(!MediaRecorder.isTypeSupported(mimeType))throw new Error('当前浏览器不支持VP9录制，请使用Chrome或Edge');
+  recording=true;document.getElementById('record').disabled=true;
+  const stream=output.captureStream(25),recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:8000000}),chunks=[];
+  recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data)};
+  recorder.onstop=()=>{
+    stream.getTracks().forEach(track=>track.stop());
+    if(downloadUrl)URL.revokeObjectURL(downloadUrl);
+    downloadUrl=URL.createObjectURL(new Blob(chunks,{type:mimeType}));
+    const link=document.getElementById('download');link.href=downloadUrl;link.download='gundam-00-readme.webm';link.hidden=false;
+    status.textContent='录制完成：100帧，4秒。可下载并转换GIF。';recording=false;document.getElementById('record').disabled=false;
+  };
+  let index=0,last=-Infinity;recorder.start();
+  const render=now=>{
+    if(now-last>=1000/25-0.5){
+      frame((2.05+index/25)%4);last=now;index+=1;status.textContent='正在录制 '+index+'/100';
+      if(index===100){setTimeout(()=>recorder.stop(),80);return;}
+    }
+    requestAnimationFrame(render);
+  };
+  requestAnimationFrame(render);
+};
+hero.onload=()=>{frame(2.05);status.textContent='已就绪：封面从交叉光场开始，完整循环4秒'};
+if(hero.complete){frame(2.05);status.textContent='已就绪：封面从交叉光场开始，完整循环4秒'}
+window.addEventListener('pagehide',()=>{renderer.dispose();if(downloadUrl)URL.revokeObjectURL(downloadUrl)},{once:true});
+</script></html>
