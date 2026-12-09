@@ -1,0 +1,159 @@
+/* 00 的独立视觉层；沿用 HeiGe 原生控件和装饰生命周期。 */
+SCOPE{--00-accent:#2468b4;--00-gn:#26754f;--00-text:#17313f;--00-muted:#526b77;--00-surface:#edf6f7;--00-panel-rgb:237,246,247;--00-line:rgba(36,104,180,.23);--00-veil:rgba(237,246,247,.93);--00-added:#26754f;--00-removed:#ac3e53;--heige-accent:var(--00-accent);--heige-secondary:#f2a34b;--heige-surface:var(--00-surface);--heige-text:var(--00-text);--color-text-foreground:var(--00-text);--color-background-surface:var(--00-surface);--color-background-panel:var(--00-surface);--color-border:var(--00-line);color-scheme:light;font-family:"Avenir Next","SF Pro Text","PingFang SC",sans-serif}
+SCOPE.electron-dark{--00-accent:#6de3ad;--00-gn:#6de3ad;--00-text:#edf6f7;--00-muted:#a0b8c3;--00-surface:#07151e;--00-panel-rgb:11,29,40;--00-line:rgba(109,227,173,.24);--00-veil:rgba(7,21,30,.38);--00-added:#73cfa2;--00-removed:#f1828f;color-scheme:dark}
+SCOPE body{color:var(--00-text)!important;background:linear-gradient(var(--00-veil),var(--00-veil)),var(--00-wall) center/cover fixed no-repeat,var(--00-surface)!important}
+SCOPE :is(#root,.app-theme,[data-app-shell-frame],[data-app-shell-page-surface]){background:transparent!important}
+SCOPE .app-shell-left-panel{background:linear-gradient(165deg,#122e40,#07151e 65%)!important;border-right:1px solid rgba(109,227,173,.25)!important;color:#edf6f7!important}
+SCOPE .app-shell-left-panel :is(button,a,span,p,label,h1,h2,h3){color:#edf6f7!important}
+SCOPE .app-shell-left-panel :is(button,a):is(:hover,[data-state="open"],[aria-current="page"]){background-color:rgba(109,227,173,.12)!important}
+SCOPE .app-shell-left-panel [data-heige-theme-logo]{inline-size:auto!important;min-inline-size:0!important;flex:1 1 0%!important;letter-spacing:.01em}
+SCOPE svg[data-heige-theme-glyph]{color:var(--00-accent);filter:none}
+SCOPE .app-shell-left-panel svg[data-heige-theme-glyph]{color:#8dddbd!important}
+SCOPE :is(main.main-surface,main[data-app-shell-main-surface="default"]){position:relative!important;isolation:isolate;background:transparent!important;color:var(--00-text)}
+SCOPE [data-heige-theme-home]>[class*="workspaceBody-"]{background:transparent!important}
+/* 聊天半身位于阅读层后，亮部向外侧收拢。 */
+SCOPE main:not([data-heige-theme-home])[data-app-shell-main-surface="default"]::before{content:"";position:absolute;right:0;bottom:0;width:min(32%,410px);height:min(60vh,610px);z-index:0;pointer-events:none;background:var(--00-hero) right 8%/100% auto no-repeat;opacity:.32;mask-image:linear-gradient(90deg,transparent,#000 40%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 40%)}
+SCOPE main:not([data-heige-theme-home])>[class*="workspaceBody-"]{position:relative;z-index:1}
+SCOPE [data-heige-theme-stage]{display:none;pointer-events:none}
+SCOPE [data-heige-theme-stage][data-heige-theme-home]{display:block}
+SCOPE [data-heige-theme-stage]::before{content:"";position:absolute;right:clamp(0px,1.5vw,28px);bottom:12px;width:min(41%,540px);height:92%;background:var(--00-hero) right bottom/contain no-repeat;pointer-events:none;filter:drop-shadow(0 0 16px rgba(109,227,173,.09))}
+SCOPE .heige-theme-hero{position:absolute;left:clamp(34px,6.6vw,132px);top:12%;max-width:54%;pointer-events:none}
+SCOPE .heige-theme-hero-title{font-size:clamp(25px,3vw,46px);font-weight:700;letter-spacing:-.025em;line-height:1.2;color:var(--00-text);text-wrap:balance}
+SCOPE .heige-theme-hero-sub{font-size:clamp(11px,1vw,14px);line-height:1.5;margin-top:15px;color:var(--00-muted);border-top:1px solid var(--00-line);padding-top:13px}
+SCOPE .heige-theme-reactor-orbit{position:absolute;right:14%;top:13%;width:min(31vw,390px);aspect-ratio:1;border:1px solid var(--00-line);border-radius:50%;transform:rotate(-26deg) scaleY(.48);opacity:.5;pointer-events:none}
+SCOPE .heige-theme-reactor-orbit::after{content:"";position:absolute;inset:15%;border:1px solid var(--00-line);border-radius:50%}
+SCOPE .group\/home-suggestions{visibility:hidden!important}
+SCOPE .heige-theme-cards{position:absolute;left:clamp(34px,6.6vw,132px);bottom:var(--heige-cards-bottom,180px);width:var(--heige-cards-width,min(54%,700px));max-width:54%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;z-index:10;pointer-events:auto}
+SCOPE .heige-theme-card{position:relative;aspect-ratio:1.9/1;border:1px solid var(--00-line);border-radius:9px;padding:0;margin:0;overflow:hidden;cursor:pointer;background-color:#102632;background-size:cover;background-position:center;box-shadow:0 5px 14px rgba(0,0,0,.16);transition:filter .15s ease,transform .15s ease}
+SCOPE .heige-theme-card::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 38%,rgba(4,16,27,.86))}
+SCOPE .heige-theme-card:hover{filter:brightness(1.12);transform:translateY(-2px)}
+SCOPE .heige-theme-card:focus-visible{outline:2px solid var(--00-accent);outline-offset:4px}
+SCOPE [data-heige-theme-card="1"]{background-image:var(--00-card-explore)}
+SCOPE [data-heige-theme-card="2"]{background-image:var(--00-card-build)}
+SCOPE [data-heige-theme-card="3"]{background-image:var(--00-card-review)}
+SCOPE [data-heige-theme-card="4"]{background-image:var(--00-card-fix)}
+SCOPE .heige-theme-card-caption{position:absolute;bottom:13px;left:13px;right:8px;z-index:1;color:#edf6f7;font:650 clamp(11px,.95vw,15px)/1.25 "Avenir Next","PingFang SC",sans-serif;text-shadow:0 1px 3px #07151e}
+/* 控制台只装饰原生表面，不扩大控件或覆盖点击区域。 */
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]){position:relative;background:rgba(var(--00-panel-rgb),var(--heige-composer-opacity,.97))!important;color:var(--00-text)!important;border:1px solid var(--00-line)!important;border-radius:17px!important;box-shadow:0 10px 30px rgba(0,0,0,.15),inset 0 -3px 0 rgba(65,136,151,.35)!important}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) :is(textarea,[contenteditable="true"],p){color:var(--00-text)!important;caret-color:var(--00-accent)}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) :is(textarea,[contenteditable="true"])::placeholder{color:var(--00-muted)!important}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) button{color:var(--00-text)}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) button[class*="size-token-button-composer"]{background:var(--00-haro) center/contain no-repeat!important;box-shadow:none!important;border:0!important}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) button[class*="size-token-button-composer"]:disabled{background-image:var(--00-haro-off)!important}
+SCOPE :is(.composer-surface-chrome,[data-composer-surface-variant]) button[class*="size-token-button-composer"]>svg{opacity:0}
+SCOPE [data-turn-response="answer"]{position:relative;color:var(--00-text)!important;background:rgba(var(--00-panel-rgb),var(--heige-reading-opacity,.94));border:1px solid var(--00-line);border-radius:12px;padding:18px 20px}
+SCOPE [data-turn-response="answer"] :is(p,li,h1,h2,h3,h4,strong,em){color:var(--00-text)!important}
+SCOPE[data-heige-readability="off"] [data-turn-response="answer"]{background:transparent;border-color:transparent}
+SCOPE [data-user-message-bubble]{color:var(--00-text)!important;background:rgba(var(--00-panel-rgb),.94)!important;border:1px solid var(--00-line)}
+SCOPE :is(pre,code,.font-mono){font-family:"SF Mono",Menlo,monospace!important}
+SCOPE :is([data-app-shell-focus-area="right-panel"],[data-app-shell-focus-area="trailing-sidebar"],[data-pip-obstacle="thread-summary-panel"]){background:rgba(var(--00-panel-rgb),var(--heige-panel-opacity,.98))!important;color:var(--00-text);border-color:var(--00-line)}
+SCOPE :is([role="menu"],[role="listbox"],[data-radix-menu-content]){background:var(--00-surface)!important;color:var(--00-text)!important;border:1px solid var(--00-line)!important}
+SCOPE [role="dialog"]:not([data-heige-role="theme-center"]){background:var(--00-surface)!important;color:var(--00-text)!important;border-color:var(--00-line)}
+SCOPE [data-diff="added"]{border-color:var(--00-added)}
+SCOPE [data-diff="removed"]{border-color:var(--00-removed)}
+SCOPE #heige-codex-skin-menu{color-scheme:light}
+/* 双炉开场单次播放；日常粒子在独立装饰层中持续释放。 */
+SCOPE #heige-theme-intro{position:fixed;inset:0;z-index:2147482000;pointer-events:none;display:grid;place-items:center;background:rgba(4,14,23,.92);animation:gn00-intro-out 1.8s ease both}
+SCOPE #heige-theme-intro::before,SCOPE #heige-theme-intro::after{content:"";position:absolute;top:20%;width:45vh;height:45vh;max-width:48vw;max-height:48vw;border:2px solid #6de3ad;border-radius:50%;box-shadow:0 0 38px rgba(109,227,173,.25);animation:gn00-drive-in 1.4s ease both}
+SCOPE #heige-theme-intro::before{left:28%}
+SCOPE #heige-theme-intro::after{right:28%;animation-delay:.14s}
+SCOPE .cts-intro-figure{position:absolute;inset:7% 30%;background:var(--00-hero) center/contain no-repeat;animation:gn00-figure-in 1.5s ease both;z-index:1}
+SCOPE .cts-intro-rays{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(109,227,173,.26),transparent 58%);animation:gn00-drive-in 1.4s ease both}
+SCOPE .cts-intro-flash{position:absolute;inset:0;background:radial-gradient(ellipse,rgba(238,102,123,.3),transparent 65%);animation:gn00-flash 1.8s ease both}
+@keyframes gn00-intro-out{0%,64%{opacity:1;visibility:visible}100%{opacity:0;visibility:hidden}}
+@keyframes gn00-drive-in{0%{opacity:0;transform:scale(.55)}60%{opacity:.8}100%{opacity:0;transform:scale(1.8)}}
+@keyframes gn00-figure-in{0%{opacity:0;transform:translateY(22px)}25%,75%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}
+@keyframes gn00-flash{0%,65%,100%{opacity:0}78%{opacity:1}}
+@media(max-width:1080px){SCOPE .heige-theme-hero{left:32px}SCOPE .heige-theme-cards{left:32px;gap:10px}SCOPE [data-heige-theme-stage]::before{right:0;width:42%;opacity:.85}SCOPE .heige-theme-card-caption{font-size:11px;left:10px;bottom:10px}}
+@media(max-width:800px){SCOPE [data-heige-theme-stage]::before{opacity:.28;width:38%}SCOPE .heige-theme-hero{left:20px;max-width:70%;top:10%}SCOPE .heige-theme-cards{left:20px;max-width:60%}SCOPE main:not([data-heige-theme-home])[data-app-shell-main-surface="default"]::before{display:none}}
+@media(max-width:600px){SCOPE [data-heige-theme-stage]::before,SCOPE .heige-theme-reactor-orbit{display:none}SCOPE .heige-theme-cards{left:16px;max-width:calc(100% - 32px);width:var(--heige-cards-width,100%)}SCOPE .heige-theme-hero{left:16px;max-width:90%}SCOPE .heige-theme-hero-title{font-size:24px}}
+@media(max-height:650px){SCOPE .heige-theme-hero{top:5%}SCOPE .heige-theme-hero-title{font-size:25px}SCOPE .heige-theme-hero-sub{margin-top:7px;padding-top:7px}SCOPE .heige-theme-cards{gap:8px}}
+@media(prefers-reduced-motion:reduce){SCOPE #heige-theme-intro{display:none!important}SCOPE .heige-theme-card{transition:none}}
+
+/* 固定上限 96 个粒子，按演出功率启用 32 / 64 / 96 个，仅动画 transform/opacity。 */
+SCOPE{--heige-gn-particles:1;--gn-particle-core:#25bc88;--gn-particle-glow:rgba(39,193,137,.7)}
+SCOPE.electron-dark{--gn-particle-core:#d5ffed;--gn-particle-glow:rgba(78,245,173,.8)}
+SCOPE .heige-gn-field{position:absolute;right:0;bottom:0;width:min(32%,410px);height:min(60vh,610px);z-index:1;pointer-events:none;overflow:clip;contain:layout paint;opacity:.5;mask-image:linear-gradient(90deg,transparent,#000 35%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 35%)}
+SCOPE main[data-heige-theme-home]>.heige-gn-field{right:clamp(0px,1.5vw,28px);bottom:12px;width:min(41%,540px);height:92%;opacity:1;mask-image:none;-webkit-mask-image:none}
+SCOPE .heige-gn-frame{position:absolute;right:0;top:0;width:100%;height:150%;--gn-unit:.4px;pointer-events:none}
+SCOPE .heige-gn-emitter{position:absolute;display:block;width:0;height:0;pointer-events:none}
+SCOPE .heige-gn-emitter[data-reactor="left"]{left:29.4%;top:14.6%}
+SCOPE .heige-gn-emitter[data-reactor="right"]{left:77.4%;top:13.2%}
+SCOPE .heige-gn-emitter::before{content:"";position:absolute;left:-34px;top:-25px;width:68px;height:50px;border-radius:50%;background:radial-gradient(ellipse,var(--gn-aura),var(--gn-aura-soft) 42%,transparent 72%);animation:gn00-reactor-breathe var(--gn-breathe) ease-in-out infinite}
+SCOPE .heige-gn-emitter::after{content:"";position:absolute;left:-18px;top:-18px;width:36px;height:36px;border:1px solid var(--gn-ring);border-radius:50%;animation:gn00-particle-ring var(--gn-ring-duration) ease-out infinite}
+SCOPE .heige-gn-emitter[data-reactor="right"]::before,SCOPE .heige-gn-emitter[data-reactor="right"]::after{animation-delay:-1.4s}
+SCOPE .heige-gn-particle{position:absolute;left:0;top:0;width:calc(var(--gn-size)*var(--gn-size-scale));height:calc(var(--gn-size)*var(--gn-size-scale));border-radius:50%;background:var(--gn-particle-core);box-shadow:0 0 5px 1px var(--gn-particle-glow);opacity:0;animation:gn00-particle-flight calc(var(--gn-duration)*var(--gn-speed)) linear calc(var(--gn-delay)*var(--gn-speed)) infinite;pointer-events:none}
+SCOPE .heige-gn-streak{width:calc(12px*var(--gn-tail));height:1.4px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--gn-particle-core));box-shadow:0 0 4px var(--gn-particle-glow)}
+@keyframes gn00-particle-flight{0%{opacity:0;transform:translate3d(0,0,0) scale(.35)}12%{opacity:var(--gn-peak)}65%{opacity:calc(var(--gn-peak)*.7)}100%{opacity:0;transform:translate3d(calc(var(--gn-dx)*var(--gn-unit)*var(--gn-spread)),calc(var(--gn-dy)*var(--gn-unit)*var(--gn-spread)),0) scale(.9)}}
+@keyframes gn00-reactor-breathe{0%,100%{opacity:.35;transform:scale(calc(.8*var(--gn-flare)))}50%{opacity:.85;transform:scale(calc(1.1*var(--gn-flare)))}}
+@keyframes gn00-particle-ring{0%{opacity:.5;transform:rotate(-24deg) scale(.4,.25)}100%{opacity:0;transform:rotate(-24deg) scale(calc(2.5*var(--gn-halo)),calc(1.6*var(--gn-halo)))}}
+SCOPE .heige-gn-field[data-heige-gn-paused] *,SCOPE .heige-gn-field[data-heige-gn-paused] *::before,SCOPE .heige-gn-field[data-heige-gn-paused] *::after{animation-play-state:paused!important}
+@media(max-width:1080px){SCOPE main[data-heige-theme-home]>.heige-gn-field{right:0;width:42%;opacity:.85}}
+@media(max-width:800px){SCOPE main[data-heige-theme-home]>.heige-gn-field{width:38%;opacity:.28}SCOPE main:not([data-heige-theme-home])>.heige-gn-field{display:none}}
+@media(max-width:600px),(prefers-reduced-motion:reduce){SCOPE .heige-gn-field{display:none!important}}
+SCOPE [data-app-shell-active-page="false"] .heige-gn-field{display:none!important}
+
+/* 12 秒待机 → 8 秒活跃 → 4 秒爆发；百分比是主题演出档位。 */
+SCOPE .heige-gn-field{--gn-speed:1.25;--gn-spread:.95;--gn-size-scale:1;--gn-tail:1;--gn-peak:.8;--gn-flare:1;--gn-halo:1;--gn-breathe:3.6s;--gn-ring-duration:3s;--gn-aura:rgba(86,255,181,.52);--gn-aura-soft:rgba(64,221,155,.18);--gn-ring:rgba(73,227,164,.7)}
+SCOPE .heige-gn-field[data-heige-gn-power="30"] .heige-gn-particle:not([data-gn-band="30"]),SCOPE .heige-gn-field[data-heige-gn-power="50"] .heige-gn-particle[data-gn-band="100"]{display:none}
+SCOPE .heige-gn-field[data-heige-gn-power="50"]{--gn-speed:.85;--gn-spread:1.12;--gn-size-scale:1.18;--gn-tail:1.4;--gn-peak:.95;--gn-flare:1.35;--gn-halo:1.2;--gn-breathe:2.4s;--gn-ring-duration:2s;--gn-aura:rgba(72,255,174,.68)}
+SCOPE .heige-gn-field[data-heige-gn-power="100"]{--gn-speed:.52;--gn-spread:1.38;--gn-size-scale:1.4;--gn-tail:2;--gn-peak:1;--gn-flare:1.9;--gn-halo:1.55;--gn-breathe:1.25s;--gn-ring-duration:1.15s;--gn-aura:rgba(255,58,104,.68);--gn-aura-soft:rgba(246,56,100,.22);--gn-ring:rgba(255,96,137,.85);--gn-particle-core:#ec365f;--gn-particle-glow:rgba(255,51,102,.9)}
+SCOPE.electron-dark .heige-gn-field[data-heige-gn-power="100"]{--gn-particle-core:#ffe0ec}
+SCOPE .heige-gn-power-label{position:absolute;left:50%;top:3%;transform:translateX(-50%);white-space:nowrap;padding:4px 9px;border:1px solid var(--00-line);border-radius:20px;background:rgba(var(--00-panel-rgb),.82);color:var(--00-gn);font:600 10px/1.3 "Avenir Next","PingFang SC",sans-serif;letter-spacing:.025em;pointer-events:none}
+SCOPE .heige-gn-field[data-heige-gn-power="100"] .heige-gn-power-label{border-color:rgba(238,102,123,.65);color:#c33d69}
+SCOPE.electron-dark .heige-gn-field[data-heige-gn-power="100"] .heige-gn-power-label{color:#ffb6cc}
+
+/* 参考官方全机赤红的 Trans-Am 演出；正常档仍显示原蓝白配色。 */
+SCOPE main[data-heige-theme-home]:has(>.heige-gn-field[data-heige-gn-power="100"]) [data-heige-theme-stage]::before,
+SCOPE main:not([data-heige-theme-home]):has(>.heige-gn-field[data-heige-gn-power="100"])[data-app-shell-main-surface="default"]::before{filter:var(--heige-transam-filter) drop-shadow(0 0 5px rgba(255,57,95,.55)) drop-shadow(0 0 16px rgba(245,43,80,.25))}
+
+/* 爆发前的驾驶舱控制台特写：双半环充能，随后确认 TRANS-AM。 */
+SCOPE .heige-gn-cockpit{display:none;position:absolute;right:clamp(12px,1.6vw,28px);top:max(4%,56px);width:min(45%,540px);aspect-ratio:16/11;max-height:var(--gn-console-max-height,55%);z-index:8;overflow:clip;pointer-events:none;isolation:isolate;background:linear-gradient(100deg,#40454a,#101619 20%,#090f10 78%,#343a3d);clip-path:polygon(7% 0,93% 0,100% 12%,100% 90%,93% 100%,7% 100%,0 90%,0 12%);filter:drop-shadow(0 14px 20px rgba(0,0,0,.4));box-shadow:inset 0 2px 0 #6b7175,inset 0 -8px 0 #1b2429}
+SCOPE .heige-gn-cockpit[data-phase="arming"]{display:block;animation:gn00-cockpit-cut-in 2.4s ease both}
+SCOPE .heige-gn-bezel-left,SCOPE .heige-gn-bezel-right{position:absolute;top:6%;bottom:6%;width:9%;border-top:1px solid #7d8283;border-bottom:12px solid #8b9295;background:linear-gradient(105deg,#454a4d,#1a2328);box-shadow:inset -3px 0 0 #080e10}
+SCOPE .heige-gn-bezel-left{left:2.5%;transform:skewY(-9deg)}
+SCOPE .heige-gn-bezel-right{right:2.5%;transform:skewY(9deg)}
+SCOPE .heige-gn-console-screen{position:absolute;inset:7% 12% 11%;background:#163b35;overflow:hidden;box-shadow:inset 0 0 18px rgba(0,0,0,.7);border:2px solid #080d0f;transform:perspective(700px) rotateX(3deg)}
+SCOPE .heige-gn-console-screen::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse,#d434ba,#9c168d 68%,#57144f);opacity:0;animation:gn00-console-activate 2.4s linear both}
+SCOPE .heige-gn-console-screen::after{content:"";position:absolute;inset:5% 3%;border-left:12px solid rgba(32,41,51,.38);border-right:12px solid rgba(32,41,51,.38);background:repeating-linear-gradient(0deg,transparent 0 25px,rgba(9,15,30,.2) 25px 27px);pointer-events:none}
+SCOPE .heige-gn-console-screen>svg{position:absolute;left:5%;top:0;width:90%;height:100%;overflow:visible}
+SCOPE .heige-gn-console-crest{opacity:.12;animation:gn00-console-crest 2.4s linear both}
+SCOPE .heige-gn-console-rail{fill:none;stroke:rgba(88,111,131,.55);stroke-width:18;stroke-dasharray:43 7 43 7;transform-origin:180px 150px;transform:rotate(-176deg)}
+SCOPE .heige-gn-console-charge{fill:none;stroke-width:18;stroke-dasharray:43 57;stroke-dashoffset:43;transform-origin:180px 150px;animation:gn00-console-charge 2.4s cubic-bezier(.2,.6,.3,1) both}
+SCOPE .heige-gn-charge-top{transform:rotate(-176deg)}
+SCOPE .heige-gn-charge-bottom{transform:rotate(4deg)}
+SCOPE .heige-gn-console-standby{position:absolute;left:0;right:0;top:44%;text-align:center;color:#b3f6e9;font:650 clamp(12px,1.3vw,20px)/1.2 "Arial Narrow",sans-serif;letter-spacing:.1em;animation:gn00-console-standby 2.4s linear both}
+SCOPE .heige-gn-console-title{position:absolute;left:0;right:0;top:42%;display:flex;flex-direction:column;align-items:center;color:#100a14;line-height:1;opacity:0;animation:gn00-console-title 2.4s linear both;z-index:1}
+SCOPE .heige-gn-console-title b{font:900 clamp(21px,3.2vw,45px)/.9 Impact,"Arial Narrow",sans-serif;letter-spacing:.015em;transform:scaleX(1.08)}
+SCOPE .heige-gn-console-title span{font:800 clamp(7px,.75vw,11px)/1.2 "Arial Narrow",sans-serif;margin-top:5px;letter-spacing:.12em}
+SCOPE .heige-gn-console-title small{font:700 clamp(6px,.62vw,9px)/1.1 "Arial Narrow",sans-serif;letter-spacing:.08em}
+SCOPE .heige-gn-console-meter{position:absolute;left:15%;right:15%;bottom:7%;height:3px;background:rgba(5,23,26,.5)}
+SCOPE .heige-gn-console-meter i{display:block;width:100%;height:100%;background:#bdf7e5;transform:scaleX(0);transform-origin:left;animation:gn00-console-meter 2.4s ease both}
+SCOPE .heige-gn-console-unit{position:absolute;left:0;right:0;bottom:3.8%;font:600 8px/1.1 "SF Mono",monospace;letter-spacing:.16em;text-align:center;color:#9aa7ac}
+SCOPE main:not([data-heige-theme-home])>.heige-gn-cockpit{width:min(32%,410px);z-index:0}
+SCOPE .heige-gn-cockpit[data-heige-gn-paused],SCOPE .heige-gn-cockpit[data-heige-gn-paused] *,SCOPE .heige-gn-cockpit[data-heige-gn-paused] *::before,SCOPE .heige-gn-cockpit[data-heige-gn-paused] *::after{animation-play-state:paused!important}
+@keyframes gn00-cockpit-cut-in{0%{opacity:0;transform:translateY(12px) scale(.94)}10%,91%{opacity:1;transform:translateY(0) scale(1)}100%{opacity:0;transform:translateY(-5px) scale(1.015)}}
+@keyframes gn00-console-activate{0%,15%{opacity:0}60%,100%{opacity:1}}
+@keyframes gn00-console-charge{0%,8%{stroke-dashoffset:43}76%,100%{stroke-dashoffset:0}}
+@keyframes gn00-console-crest{0%,18%{opacity:.12}62%,100%{opacity:.92}}
+@keyframes gn00-console-standby{0%,52%{opacity:1}65%,100%{opacity:0}}
+@keyframes gn00-console-title{0%,60%{opacity:0;transform:scale(.96)}72%,100%{opacity:1;transform:scale(1)}}
+@keyframes gn00-console-meter{0%,8%{transform:scaleX(0)}76%,100%{transform:scaleX(1)}}
+@media(max-width:800px){SCOPE .heige-gn-cockpit{width:38%;right:8px}SCOPE .heige-gn-console-title b{font-size:22px}SCOPE .heige-gn-console-unit{font-size:6px}}
+@media(max-width:600px),(prefers-reduced-motion:reduce){SCOPE .heige-gn-cockpit{display:none!important}}
+SCOPE [data-app-shell-active-page="false"] .heige-gn-cockpit{display:none!important}
+
+SCOPE .heige-gn-cockpit[data-phase="arming"],SCOPE .heige-gn-cockpit[data-phase="arming"] *,SCOPE .heige-gn-cockpit[data-phase="arming"] *::before,SCOPE .heige-gn-cockpit[data-phase="arming"] *::after{animation-delay:var(--gn-startup-offset,0s)}
+
+/* GPU光场具有厚度与自发光；阅读、任务卡和输入层保留在其上方。 */
+SCOPE .heige-gn-wake{display:none;position:absolute;inset:0;z-index:1;overflow:clip;pointer-events:none;contain:layout paint}
+SCOPE .heige-gn-wake[data-phase="transam"]{display:block}
+SCOPE .heige-gn-wake-frame{position:absolute;pointer-events:none}
+SCOPE .heige-gn-energy-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+SCOPE .heige-theme-hero{z-index:2}
+SCOPE [data-codex-composer-root]{isolation:isolate;z-index:4}
+SCOPE main:not([data-heige-theme-home])>.heige-gn-wake{opacity:.72}
+SCOPE .heige-gn-field{z-index:3}
+SCOPE .heige-gn-field[data-heige-gn-power="100"] .heige-gn-particle,SCOPE .heige-gn-field[data-heige-gn-power="100"] .heige-gn-emitter::before,SCOPE .heige-gn-field[data-heige-gn-power="100"] .heige-gn-emitter::after{display:none}
+@media(max-width:600px),(prefers-reduced-motion:reduce){SCOPE .heige-gn-wake{display:none!important}}
+SCOPE [data-app-shell-active-page="false"] .heige-gn-wake{display:none!important}

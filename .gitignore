@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+node_modules/
+dist/
+*.log
+.env
+.env.*
+.codex/
+auth.json
+config.toml
+native-gundam-theme-backup*.json
+native-gundam-theme-backup-archives/
+*-live-result.json

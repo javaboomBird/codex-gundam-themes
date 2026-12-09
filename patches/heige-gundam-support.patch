@@ -1,0 +1,1920 @@
+diff --git a/scripts/skill-package-manifest.json b/scripts/skill-package-manifest.json
+index 10a5b2a..eebc377 100644
+--- a/scripts/skill-package-manifest.json
++++ b/scripts/skill-package-manifest.json
+@@ -151,6 +151,18 @@
+       "recursive": false,
+       "exclude": []
+     },
++    {
++      "source": "src/native-theme-schema.mjs",
++      "destination": "payload/src/native-theme-schema.mjs",
++      "recursive": false,
++      "exclude": []
++    },
++    {
++      "source": "src/native-theme.mjs",
++      "destination": "payload/src/native-theme.mjs",
++      "recursive": false,
++      "exclude": []
++    },
+     {
+       "source": "src/operation-lock.mjs",
+       "destination": "payload/src/operation-lock.mjs",
+@@ -247,6 +259,18 @@
+       "recursive": false,
+       "exclude": []
+     },
++    {
++      "source": "src/vendor-capnweb-browser.js",
++      "destination": "payload/src/vendor-capnweb-browser.js",
++      "recursive": false,
++      "exclude": []
++    },
++    {
++      "source": "src/vendor-capnweb-LICENSE.txt",
++      "destination": "payload/src/vendor-capnweb-LICENSE.txt",
++      "recursive": false,
++      "exclude": []
++    },
+     {
+       "source": "src/windows-runtime.mjs",
+       "destination": "payload/src/windows-runtime.mjs",
+diff --git a/src/cli.mjs b/src/cli.mjs
+index e0911a7..23cac46 100755
+--- a/src/cli.mjs
++++ b/src/cli.mjs
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env node
+ import { execFile as execFileCallback, spawn } from "node:child_process";
+ import { randomBytes, randomUUID } from "node:crypto";
++import { syncNativeTheme } from "./native-theme.mjs";
+ import { readFileSync, realpathSync } from "node:fs";
+ import { dirname, isAbsolute, join, normalize, posix, relative, resolve, win32 } from "node:path";
+ import { fileURLToPath, pathToFileURL } from "node:url";
+@@ -36,6 +37,7 @@ import { runCompat, formatCompatReport } from "./compat.mjs";
+ import { createSkinController } from "./controller.mjs";
+ import {
+   applySkin,
++  acknowledgeNativeThemeRestore,
+   deliverThemeSelectionResult,
+   deliverUpdateCheckResult,
+   removeSkin,
+@@ -1650,10 +1652,20 @@ export async function productionController({
+     ...(typeof probeWindows?.discardPortProof === "function"
+       ? { discardPortProof: () => probeWindows.discardPortProof() }
+       : {}),
+-    inspectSkin: (options = {}) => deps.skinStatus({
+-      port,
+-      includeControlRequest: options?.purpose === "renderer-control-request",
+-    }),
++    inspectSkin: async (options = {}) => {
++      const health = await deps.skinStatus({
++        port,
++        includeControlRequest: options?.purpose === "renderer-control-request",
++      });
++      const request = health.statuses?.find((status) => status.nativeThemeRestoreRequested && !status.themeTransitionPending);
++      if (profile.id === "codex" && request) {
++        const loadedTheme = request.themeId && request.themeId !== "custom-upload"
++          ? (await resolveAndLoadTheme({ roots, id: request.themeId })).loadedTheme : null;
++        await syncSelectedNativeTheme({ paths, port, loadedTheme });
++        await acknowledgeNativeThemeRestore({ port, health });
++      }
++      return health;
++    },
+     validateThemeSelection: async (themeId) => {
+       try {
+         const resolve = deps.resolveAndLoadTheme ?? resolveAndLoadTheme;
+@@ -1689,6 +1701,7 @@ export async function productionController({
+         themeId: effectiveThemeId,
+         userThemesRoot: paths.userThemesRoot,
+       });
++      if (profile.id === "codex") await syncSelectedNativeTheme({ paths, port, loadedTheme: themeId === NATIVE_THEME_ID ? null : bundle.loadedTheme });
+       return deps.applySkin({
+         loadedTheme: bundle.loadedTheme,
+         themes: bundle.menuThemes,
+@@ -1700,7 +1713,10 @@ export async function productionController({
+         targetIds,
+       });
+     },
+-    removeSkin: () => deps.removeSkin({ port }),
++    removeSkin: async () => {
++      if (profile.id === "codex") await syncSelectedNativeTheme({ paths, port });
++      return deps.removeSkin({ port });
++    },
+     prepareBackgroundHandshake: async ({ revision, transitionNonce }) => {
+       readiness.discard();
+       await removeBackgroundHandshake({ stateRoot: paths.stateRoot });
+@@ -3346,3 +3362,13 @@ export async function executeCli(argv, overrides = {}, io = process) {
+ }
+ 
+ if (isMainEntry()) await executeCli(process.argv.slice(2));
++
++// 两套素材主题共享原偏好备份；退出到普通主题时再恢复和归档。
++async function syncSelectedNativeTheme({ paths, port, loadedTheme }) {
++  return syncNativeTheme({
++    mode: loadedTheme?.nativeTheme ? "apply" : "restore", allowMissingBackup: true, port,
++    nativeTheme: loadedTheme?.nativeTheme,
++    directory: loadedTheme?.root,
++    backupPath: join(paths.stateRoot, "native-gundam-theme-backup.json"),
++  });
++}
+diff --git a/src/injector.mjs b/src/injector.mjs
+index 4788e96..b9eb435 100644
+--- a/src/injector.mjs
++++ b/src/injector.mjs
+@@ -95,7 +95,7 @@ async function bringTargetToFront(session) {
+   } catch {}
+ }
+ 
+-async function evaluateTargets(targets, expression, Session, { bringToFront = true, maxResponseBytes } = {}) {
++async function evaluateTargets(targets, expression, Session, { bringToFront = true, maxResponseBytes, timeoutMs } = {}) {
+   const succeeded = [];
+   const failed = [];
+   for (const target of targets) {
+@@ -104,7 +104,7 @@ async function evaluateTargets(targets, expression, Session, { bringToFront = tr
+       session = new Session(target.webSocketDebuggerUrl);
+       await session.open();
+       if (bringToFront) await bringTargetToFront(session);
+-      succeeded.push(safeTarget(target, { value: await session.evaluate(expression, { maxResponseBytes }) }));
++      succeeded.push(safeTarget(target, { value: await session.evaluate(expression, { maxResponseBytes, timeoutMs }) }));
+     } catch (error) {
+       failed.push(safeTarget(target, { error: safeEvaluationError(error) }));
+     } finally {
+@@ -182,7 +182,8 @@ async function readThemeResources(loadedTheme) {
+   const manifestBytes = loadedTheme.manifestBytes
+     ?? Buffer.byteLength(JSON.stringify(loadedTheme.manifest), "utf8");
+   const resourceBytes = sumWithinLimit(
+-    [manifestBytes, hero.bytes.byteLength, logo?.bytes.byteLength ?? 0, polaroid?.bytes.byteLength ?? 0],
++    [manifestBytes, hero.bytes.byteLength, logo?.bytes.byteLength ?? 0, polaroid?.bytes.byteLength ?? 0,
++      Buffer.byteLength(loadedTheme.customCss ?? "", "utf8")],
+     RESOURCE_LIMITS.themeBytes,
+     `theme ${loadedTheme.manifest.id}`,
+   );
+@@ -201,7 +202,10 @@ function themeEntry(resources, profile) {
+     thumbnailFocus: { ...loadedTheme.manifest.thumbnailFocus },
+     thumbnailZoom: loadedTheme.manifest.thumbnailZoom,
+     colors: { ...loadedTheme.manifest.colors },
+-    css: profile.buildCss({
++    ...(loadedTheme.customCss ? { decorated: true, copy: loadedTheme.manifest.copy } : {}),
++    ...(loadedTheme.nativeTheme ? { nativeAppearance: true } : {}),
++    // 完整素材主题自行定义布局，避免叠加普通图片主题的遮罩、面板和层级。
++    css: loadedTheme.customCss ? `/* HEIGE_CODEX_SKIN:${loadedTheme.manifest.id} */\n${loadedTheme.customCss}` : profile.buildCss({
+       theme: loadedTheme.manifest,
+       heroDataUrl: dataUrl(hero),
+       logoDataUrl: dataUrl(logo),
+@@ -286,7 +290,8 @@ export async function applySkin({
+       results,
+     );
+   }
+-  const evaluated = await evaluateTargets(targets, expression, Session);
++  const readyExpression = `(async()=>{if(!document.body)await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));return ${expression};})()`;
++  const evaluated = await evaluateTargets(targets, readyExpression, Session, { timeoutMs: 15_000 });
+   const results = resultsFor(classified, evaluated, new Set(["main"]), profile.label);
+   results.skipped.push(...unselected);
+   if (evaluated.succeeded.length === 0) {
+@@ -492,6 +497,7 @@ export async function skinStatus({ port, includeControlRequest = false, product
+       persistenceEnabled,
+       revision,
+       themeTransitionPending,
++      ...(status?.nativeThemeRestoreRequested === true ? { nativeThemeRestoreRequested: true } : {}),
+       ...(includeControlRequest ? { controlRequest } : {})
+     };
+   })()`;
+@@ -696,3 +702,20 @@ export async function deliverThemeSelectionResult({
+     results,
+   };
+ }
++
++// 恢复成功后确认当前代的退出请求，避免旧请求影响之后的新备份周期。
++export async function acknowledgeNativeThemeRestore({ port, health, deps = {} }) {
++  const requests = new Map(health.results.succeeded
++    .filter(({ value }) => value.nativeThemeRestoreRequested && !value.themeTransitionPending)
++    .map(({ id, value }) => [id, value.generation]));
++  const targets = classifyTargetsFor("codex", await (deps.fetchRendererTargets ?? fetchRendererTargets)(port))
++    .filter(({ id, kind }) => kind === "main" && requests.has(id));
++  for (const target of targets) {
++    const result = await evaluateTargets([target], `(() => {
++      const runtime = window.__heigeCodexSkinRuntime;
++      if (runtime?.generation === ${JSON.stringify(requests.get(target.id))}) runtime.nativeThemeRestored();
++      return true;
++    })()`, deps.Session ?? CdpSession, { bringToFront: false });
++    if (result.failed.length) throw new Error("原生主题已恢复，退出请求确认失败");
++  }
++}
+diff --git a/src/lifecycle-helper.mjs b/src/lifecycle-helper.mjs
+index ca4591e..da3d5af 100755
+--- a/src/lifecycle-helper.mjs
++++ b/src/lifecycle-helper.mjs
+@@ -16,6 +16,8 @@ import {
+ } from "./codex-app.mjs";
+ import { DEFAULT_PRODUCT_ID, productCdpLaunchSpec, profileForAppPath } from "./products.mjs";
+ import { createStudioLogger } from "./studio-logger.mjs";
++import { CdpSession, waitForRendererTargets } from "./cdp-client.mjs";
++import { classifyCodexTargets } from "./target-classifier.mjs";
+ 
+ // 生命周期动作文件里不存产品字段，一律从 appPath 反推，避免动落盘 schema
+ function hostProfile(appPath) {
+@@ -418,7 +420,11 @@ export async function launchMacosAppExecutable({ appPath, args, env = null }, {
+   }
+   if (typeof spawnImpl !== "function") throw new TypeError("spawnImpl 必须是函数");
+   const executablePath = hostExecutable(appPath);
+-  const child = spawnImpl(executablePath, args, {
++  // Codex 必须经 LaunchServices 激活窗口，否则首帧会停在后台加载遮罩。
++  const useLaunchServices = hostProfile(appPath).id === DEFAULT_PRODUCT_ID;
++  const command = useLaunchServices ? "/usr/bin/open" : executablePath;
++  const launchArgs = useLaunchServices ? ["-a", appPath, "--args", ...args] : args;
++  const child = spawnImpl(command, launchArgs, {
+     detached: true,
+     shell: false,
+     stdio: "ignore",
+@@ -792,6 +798,7 @@ async function executeLifecycleActionCore(action, deps, progress) {
+     result.verifiedPortReleased = action.verifyPort;
+     progress.stage = "port-released";
+   }
++  if (action.launchMode === "cdp") await deps.activateApp?.({ appPath: action.appPath, port: action.port });
+   progress.stage = "completed";
+   return result;
+ }
+@@ -930,7 +937,7 @@ export async function showLifecycleFailureDialog(error, { execFile: run = execFi
+ }
+ 
+ export async function runLifecycleMain(actionPath, {
+-  runAction = runLifecycleActionFile,
++  runAction = (path) => runLifecycleActionFile(path, { activateApp: activateMacosApp }),
+   showDialog = showLifecycleFailureDialog,
+ } = {}) {
+   if (typeof runAction !== "function" || typeof showDialog !== "function") {
+@@ -960,3 +967,39 @@ if (isMainEntry()) {
+     });
+   }
+ }
++
++// 冷启动时先等窗口 renderer 存在，再激活，避免首次 open 发生在窗口创建之前。
++export async function activateMacosApp({ appPath, port }, { execFile: run = execFile, waitTargets = waitForRendererTargets, waitCommitted = waitForMacosDomCommit, readProcess = readMacCdpProcess } = {}) {
++  if (hostProfile(appPath).id !== DEFAULT_PRODUCT_ID) return;
++  const deadline = Date.now() + 20000;
++  let target;
++  while (!target) {
++    const targets = await waitTargets(port, { timeoutMs: Math.max(1, deadline - Date.now()) });
++    target = classifyCodexTargets(targets).find((entry) => entry.kind === "main");
++    if (target) break;
++    if (Date.now() >= deadline) throw new Error("等待 Codex 聊天窗口超时");
++    await new Promise((resolve) => setTimeout(resolve, 100));
++  }
++  await waitCommitted(target);
++  const identity = await readProcess({ appPath, port });
++  const source = `ObjC.import("AppKit");
++function run(argv) {
++  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));
++  if (!app) throw new Error("target process disappeared");
++  return Boolean(app.activateWithOptions(3));
++}`;
++  await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", source, "--", String(identity.pid)]);
++}
++
++async function waitForMacosDomCommit(target) {
++  const session = new CdpSession(target.webSocketDebuggerUrl);
++  await session.open();
++  try {
++    await session.evaluate(`new Promise(resolve=>{
++      const ready=()=>{const root=document.getElementById('root');return root?.firstElementChild&&!root.firstElementChild.classList.contains('startup-loader')};
++      if(ready()){resolve(true);return}
++      const observer=new MutationObserver(()=>{if(ready()){observer.disconnect();resolve(true)}});
++      observer.observe(document,{childList:true,subtree:true});
++    })`, { timeoutMs: 20000 });
++  } finally { session.close(); }
++}
+diff --git a/src/native-theme-schema.mjs b/src/native-theme-schema.mjs
+new file mode 100644
+index 0000000..3441257
+--- /dev/null
++++ b/src/native-theme-schema.mjs
+@@ -0,0 +1,143 @@
++// 来源：Wangnov/awesome-codex-skins studio 原生主题规范，MIT 代码许可。
++// Canonical validation and serialization for a package's native Codex theme.
++//
++// Codex's Settings > Appearance importer accepts one `codex-theme-v1:` string
++// per light/dark variant. Theme packages keep the structured source of truth;
++// AppManager can deterministically derive the two official import strings from
++// it without persisting a second, potentially divergent copy.
++
++export const CODEX_THEME_SHARE_PREFIX = "codex-theme-v1:";
++export const CODEX_THEME_VARIANTS = Object.freeze(["dark", "light"]);
++
++const HEX6_PATTERN = /^#[0-9a-f]{6}$/i;
++const CODE_THEME_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
++const REQUIRED_COLORS = Object.freeze(["accent", "ink", "surface"]);
++const REQUIRED_SEMANTIC_COLORS = Object.freeze(["diffAdded", "diffRemoved", "skill"]);
++
++const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
++
++function relativeLuminance(hex) {
++  const channels = hex.slice(1).match(/../g).map((part) => Number.parseInt(part, 16) / 255);
++  const linear = channels.map((value) => value <= 0.04045
++    ? value / 12.92
++    : ((value + 0.055) / 1.055) ** 2.4);
++  return (0.2126 * linear[0]) + (0.7152 * linear[1]) + (0.0722 * linear[2]);
++}
++
++export function contrastRatio(foreground, background) {
++  const a = relativeLuminance(foreground);
++  const b = relativeLuminance(background);
++  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
++}
++
++function validateVariant(value, path, problems, minimumContrast) {
++  if (!isObject(value)) {
++    problems.push(`${path} must be an object`);
++    return;
++  }
++  for (const key of REQUIRED_COLORS) {
++    if (!HEX6_PATTERN.test(value[key] ?? "")) problems.push(`${path}.${key} must be #RRGGBB`);
++  }
++  if (!Number.isInteger(value.contrast) || value.contrast < 0 || value.contrast > 100) {
++    problems.push(`${path}.contrast must be an integer from 0 to 100`);
++  }
++  if (typeof value.opaqueWindows !== "boolean") {
++    problems.push(`${path}.opaqueWindows must be a boolean`);
++  }
++  if (!isObject(value.fonts)) {
++    problems.push(`${path}.fonts must be an object`);
++  } else {
++    for (const key of ["code", "ui"]) {
++      const font = value.fonts[key];
++      // An omitted font means "keep the Codex default" — same as null.
++      if (font !== undefined && font !== null && (typeof font !== "string" || !font.trim() || font.length > 240)) {
++        problems.push(`${path}.fonts.${key} must be null or a non-empty string up to 240 characters`);
++      }
++    }
++  }
++  if (!isObject(value.semanticColors)) {
++    problems.push(`${path}.semanticColors must be an object`);
++  } else {
++    for (const key of REQUIRED_SEMANTIC_COLORS) {
++      if (!HEX6_PATTERN.test(value.semanticColors[key] ?? "")) {
++        problems.push(`${path}.semanticColors.${key} must be #RRGGBB`);
++      }
++    }
++  }
++  if (HEX6_PATTERN.test(value.ink ?? "") && HEX6_PATTERN.test(value.surface ?? "")) {
++    const ratio = contrastRatio(value.ink, value.surface);
++    if (ratio < minimumContrast) {
++      problems.push(`${path} ink/surface contrast ${ratio.toFixed(2)}:1 is below ${minimumContrast}:1`);
++    }
++  }
++}
++
++export function validateCodexTheme(codexTheme, options = {}) {
++  const {
++    requireCodeThemeIds = true,
++    minimumContrast = 4.5,
++  } = options;
++  const problems = [];
++  if (!isObject(codexTheme)) return ["codexTheme must be an object"];
++
++  if (!["dark", "light", "system"].includes(codexTheme.appearanceTheme)) {
++    problems.push("codexTheme.appearanceTheme must be dark, light, or system");
++  }
++  for (const variant of CODEX_THEME_VARIANTS) {
++    validateVariant(codexTheme[variant], `codexTheme.${variant}`, problems, minimumContrast);
++  }
++
++  if (!isObject(codexTheme.codeThemeIds)) {
++    if (requireCodeThemeIds) problems.push("codexTheme.codeThemeIds must be an object");
++  } else {
++    for (const variant of CODEX_THEME_VARIANTS) {
++      const id = codexTheme.codeThemeIds[variant];
++      if (!CODE_THEME_ID_PATTERN.test(id ?? "")) {
++        problems.push(`codexTheme.codeThemeIds.${variant} must be a valid Codex code theme id`);
++      }
++    }
++  }
++  return problems;
++}
++
++export function buildCodexThemeSharePayload(codexTheme, variant) {
++  if (!CODEX_THEME_VARIANTS.includes(variant)) throw new Error(`unsupported Codex theme variant: ${variant}`);
++  const problems = validateCodexTheme(codexTheme);
++  if (problems.length) throw new Error(`invalid codexTheme: ${problems.join("; ")}`);
++  const source = codexTheme[variant];
++  return {
++    codeThemeId: codexTheme.codeThemeIds[variant],
++    theme: {
++      accent: source.accent,
++      contrast: source.contrast,
++      fonts: { code: source.fonts.code ?? null, ui: source.fonts.ui ?? null },
++      ink: source.ink,
++      opaqueWindows: source.opaqueWindows,
++      semanticColors: {
++        diffAdded: source.semanticColors.diffAdded,
++        diffRemoved: source.semanticColors.diffRemoved,
++        skill: source.semanticColors.skill,
++      },
++      surface: source.surface,
++    },
++    variant,
++  };
++}
++
++export function buildCodexThemeShareString(codexTheme, variant) {
++  return `${CODEX_THEME_SHARE_PREFIX}${JSON.stringify(buildCodexThemeSharePayload(codexTheme, variant))}`;
++}
++
++export function verifyCodexThemeShareString(value, expectedVariant) {
++  if (typeof value !== "string" || !value.startsWith(CODEX_THEME_SHARE_PREFIX)) return false;
++  try {
++    const payload = JSON.parse(value.slice(CODEX_THEME_SHARE_PREFIX.length));
++    return payload?.variant === expectedVariant
++      && typeof payload?.codeThemeId === "string"
++      && isObject(payload?.theme)
++      && isObject(payload.theme.fonts)
++      && isObject(payload.theme.semanticColors);
++  } catch {
++    return false;
++  }
++}
+diff --git a/src/native-theme.mjs b/src/native-theme.mjs
+new file mode 100644
+index 0000000..354a8a6
+--- /dev/null
++++ b/src/native-theme.mjs
+@@ -0,0 +1,79 @@
++import fs from "node:fs/promises";
++import path from "node:path";
++import { isDeepStrictEqual } from "node:util";
++import { randomUUID } from "node:crypto";
++import { CdpSession, fetchRendererTargets } from "./cdp-client.mjs";
++import { classifyCodexTarget } from "./target-classifier.mjs";
++
++const KEYS = ["appearanceDarkChromeTheme", "appearanceLightChromeTheme", "appearanceDarkCodeThemeId", "appearanceLightCodeThemeId", "appearanceTheme"];
++const DEFAULTS = { appearanceDarkCodeThemeId: "codex", appearanceLightCodeThemeId: "codex", appearanceTheme: "system" };
++
++// 备份只在成功恢复后归档；重复 apply 保留同一使用周期进入前的设置。
++export async function syncNativeTheme({ mode, directory, backupPath, port = 9341, allowMissingBackup = false, nativeTheme, deps = {} }) {
++  if (!["apply", "restore"].includes(mode)) throw new Error("原生主题操作必须为 apply 或 restore");
++  let backup = null;
++  try { backup = JSON.parse(await fs.readFile(backupPath, "utf8")); }
++  catch (error) { if (error.code !== "ENOENT") throw error; }
++  if (mode === "restore" && backup === null) {
++    if (allowMissingBackup) return { mode, restored: false };
++    throw new Error("原生主题备份不存在");
++  }
++  if (backup !== null && (backup.schemaVersion !== 1 || !Array.isArray(backup.values)
++    || backup.values.length !== KEYS.length || new Set(backup.values.map(({ key }) => key)).size !== KEYS.length
++    || backup.values.some(({ key, configured }) => !KEYS.includes(key) || typeof configured !== "boolean"))) {
++    throw new Error("原生主题备份结构无效");
++  }
++  // SDK 随引擎安装，恢复偏好不依赖主题目录。
++  const sdk = await fs.readFile(new URL("./vendor-capnweb-browser.js", import.meta.url), "utf8");
++  const target = (await (deps.fetchRendererTargets ?? fetchRendererTargets)(port)).find((entry) => classifyCodexTarget(entry) === "main");
++  if (!target) throw new Error("请先从 HeiGe 启动 Codex，再同步原生主题");
++  const session = new (deps.Session ?? CdpSession)(target.webSocketDebuggerUrl);
++  await session.open();
++  const rpc = (body) => session.evaluate(`(async()=>{
++    ${sdk}
++    const channel=new MessageChannel();
++    window.postMessage({type:'connect-app-host',port:channel.port1},location.origin,[channel.port1]);
++    const app=HeigeCapnWeb.newMessagePortRpcSession(channel.port2);
++    try { const settings=app.services.settings; ${body} }
++    finally {
++      app[Symbol.dispose]();channel.port2.close();
++      await window.electronBridge.sendMessageFromView({type:'ready'});
++    }
++  })()`, { timeoutMs: 15000 });
++  try {
++    let writes;
++    if (mode === "apply") {
++      const theme = nativeTheme ?? JSON.parse(await fs.readFile(path.join(directory, "theme.json"), "utf8")).codexTheme;
++      writes = [theme.dark, theme.light, theme.codeThemeIds.dark, theme.codeThemeIds.light, theme.appearanceTheme]
++        .map((value, index) => ({ key: KEYS[index], configured: true, value }));
++      if (backup === null) {
++        const values = await rpc(`return await Promise.all(${JSON.stringify(KEYS)}.map(async key=>{
++          const value=await settings.read(key);return {key,configured:value.configured!==undefined,value:value.configured??null};
++        }));`);
++        backup = { schemaVersion: 1, savedAt: new Date().toISOString(), values };
++        await fs.mkdir(path.dirname(backupPath), { recursive: true });
++        await fs.writeFile(backupPath, JSON.stringify(backup, null, 2) + "\n", { flag: "wx", mode: 0o600 });
++      }
++    } else {
++      // 必填枚举恢复 schema 默认值，ChromeTheme 允许恢复未配置状态。
++      writes = backup.values.map((entry) => !entry.configured && Object.hasOwn(DEFAULTS, entry.key)
++        ? { ...entry, configured: true, value: DEFAULTS[entry.key] } : entry);
++    }
++    const verified = await rpc(`const writes=${JSON.stringify(writes)};
++      for(const entry of writes)await settings.write(entry.key,entry.configured?entry.value:undefined);
++      return await Promise.all(writes.map(async entry=>({key:entry.key,...await settings.read(entry.key)})));`);
++    for (const entry of writes) {
++      if (!isDeepStrictEqual(verified.find((value) => value.key === entry.key).configured, entry.configured ? entry.value : undefined)) {
++        throw new Error("原生外观设置写入核验失败：" + entry.key);
++      }
++    }
++    let archivePath;
++    if (mode === "restore") {
++      const archives = path.join(path.dirname(backupPath), "native-gundam-theme-backup-archives");
++      await fs.mkdir(archives, { recursive: true, mode: 0o700 });
++      archivePath = path.join(archives, `${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.json`);
++      await fs.rename(backupPath, archivePath);
++    }
++    return { mode, verifiedSettings: KEYS, ...(archivePath ? { restored: true, archivePath } : {}) };
++  } finally { session.close(); }
++}
+diff --git a/src/skin-menu.mjs b/src/skin-menu.mjs
+index e754133..c7ca08a 100644
+--- a/src/skin-menu.mjs
++++ b/src/skin-menu.mjs
+@@ -127,6 +127,8 @@ export function buildSkinMenuScript({
+         text: colorValue(entry.colors?.text, "#17344f"),
+       },
+       css: entry.css,
++      ...(entry.nativeAppearance === true ? { nativeAppearance: true } : {}),
++      ...(entry.decorated === true ? { decorated: true, copy: entry.copy ?? null } : {}),
+     };
+   });
+   if (activeId !== null && !themes.some((theme) => theme.id === activeId)) {
+@@ -169,10 +171,13 @@ export function buildSkinMenuScript({
+   const previewParserSource = previewFromGeneratedCss.toString();
+ 
+   return `(() => {
++  const lastIntroThemeId = window.__heigeCodexSkinRuntime?.lastIntroThemeId ?? null;
++  let nativeThemeRestoreRequested = window.__heigeCodexSkinRuntime?.status?.().nativeThemeRestoreRequested === true;
+   try { window.__heigeCodexSkinRuntime?.dispose?.(); } catch {}
+   const data = ${payload};
+   // 可变副本：上传成功后立刻 upsert 正式用户主题，不依赖 reinject 才出现在「我的主题」。
+   const themes = data.themes.slice();
++  const releaseThemeAssets = (${materializeThemeAssets.toString()})(themes);
+   const previewFromGeneratedCss = ${previewParserSource};
+ 
+   const runtimeAbortController = new AbortController();
+@@ -234,9 +239,11 @@ export function buildSkinMenuScript({
+   });
+   let disposed = false;
+   let runtime;
++  let removeThemeDecorations = () => {};
+   const dispose = () => {
+     if (disposed) return false;
+     disposed = true;
++    removeThemeDecorations();
+     runtimeAbortController.abort();
+     for (const controller of trackedControllers) { try { controller.abort(); } catch {} }
+     trackedControllers.clear();
+@@ -263,6 +270,7 @@ export function buildSkinMenuScript({
+     if (ownedMenu?.dataset.heigeGeneration === generation) ownedMenu.remove();
+     if (ownedStyle?.dataset.heigeGeneration === generation) ownedStyle.remove();
+     ownedChromeStyle?.remove();
++    releaseThemeAssets();
+     if (window.__heigeCodexSkinRuntime === runtime) {
+       delete document.documentElement.dataset.heigeCodexSkin;
+       delete document.documentElement.dataset.heigeReadability;
+@@ -274,7 +282,7 @@ export function buildSkinMenuScript({
+     }
+     return true;
+   };
+-  runtime = { generation, signal, channel, dispose, status: () => statusSnapshot() };
++  runtime = { generation, signal, channel, dispose, lastIntroThemeId, status: () => statusSnapshot(), nativeThemeRestored: () => { nativeThemeRestoreRequested = false; } };
+   window.__heigeCodexSkinRuntime = runtime;
+   const isCurrent = () => !signal.aborted && window.__heigeCodexSkinRuntime === runtime;
+   const assertCurrent = () => {
+@@ -726,13 +734,29 @@ export function buildSkinMenuScript({
+     return true;
+   };
+ 
++  // 原生外观由后台按主题元数据同步；素材主题互切沿用进入前的同一备份。
++  let renderedThemeId;
++  const exitThemeDecorations = (nextId = null) => {
++    const managesNative = (id) => themes.find((theme) => theme.id === id)?.nativeAppearance === true;
++    if (renderedThemeId !== undefined && renderedThemeId !== nextId && (managesNative(renderedThemeId) || managesNative(nextId))) {
++      nativeThemeRestoreRequested = true;
++    }
++    renderedThemeId = nextId;
++    removeThemeDecorations();
++    removeThemeDecorations = () => {};
++  };
+   const setTheme = (id, persist = true, broadcast = true) => {
+     if (!alive()) return;
+     const theme = themes.find((candidate) => candidate.id === id);
+     if (!theme) return;
++    exitThemeDecorations(theme.id);
+     style.textContent = theme.css;
+     document.documentElement.dataset.heigeCodexSkin = theme.id;
+-    applyCodexAppearance(theme.appearance);
++    if (!theme.decorated) applyCodexAppearance(theme.appearance);
++    removeThemeDecorations = theme.decorated
++      ? (${installThemeDecorations.toString()})(document, theme.copy, theme.appearance, runtime.lastIntroThemeId !== theme.id, (${createGnEnergyRenderer.toString()}))
++      : () => {};
++    runtime.lastIntroThemeId = theme.decorated ? theme.id : null;
+     paint(theme.id);
+     paintCurrentTheme(theme.id);
+     if (persist) writeSelected(theme.id);
+@@ -741,6 +765,8 @@ export function buildSkinMenuScript({
+   const clearTheme = (persist = true, broadcast = true) => {
+     if (!alive()) return;
+     style.textContent = "";
++    exitThemeDecorations();
++    runtime.lastIntroThemeId = null;
+     delete document.documentElement.dataset.heigeCodexSkin;
+     paint(data.nativeSel);
+     paintCurrentTheme(data.nativeSel);
+@@ -1086,7 +1112,7 @@ export function buildSkinMenuScript({
+       card.setAttribute("aria-pressed", String(selected));
+       card.querySelector('[data-heige-role="theme-check"]')?.toggleAttribute("hidden", !selected);
+     }
+-    const triggerUrl = theme === undefined ? custom?.dataUrl ?? null : previewFromGeneratedCss(theme.css);
++    const triggerUrl = theme === undefined ? custom?.dataUrl ?? null : theme.dataUrl ?? previewFromGeneratedCss(theme.css);
+     triggerPreview.style.backgroundPosition = theme === undefined
+       ? "center"
+       : thumbnailFocus.x + "% " + thumbnailFocus.y + "%";
+@@ -1100,6 +1126,8 @@ export function buildSkinMenuScript({
+   };
+   const applyCustomTheme = (theme, persist = true, broadcast = true) => {
+     if (!alive()) return;
++    exitThemeDecorations();
++    runtime.lastIntroThemeId = null;
+     currentCustom = theme;
+     applyCodexAppearance(theme.appearance ?? appearanceFromColors(theme.colors));
+     style.textContent = buildCustomCss(theme.dataUrl, theme.colors);
+@@ -1433,6 +1461,7 @@ export function buildSkinMenuScript({
+ 
+   // ---- 常驻开关：只显示控制器确认的真实状态，不使用 localStorage 伪造持久化 ----
+   let getPersistenceState = () => null;
++  let setPersistence = async () => { throw new Error("常驻控制通道不可用"); };
+   let applyRemotePersistence = () => false;
+   let controlRequest = null;
+   let themePending = false;
+@@ -2075,11 +2104,7 @@ export function buildSkinMenuScript({
+             showAlert(safeClientError(error));
+           } else {
+             // 等待 ACK 期间保留本机快捷预览，避免「我的主题」先空一截。
+-            currentCustom = theme;
+-            ensureCustomRow(theme);
+-            style.textContent = buildCustomCss(theme.dataUrl, theme.colors);
+-            applyCodexAppearance(theme.appearance ?? appearanceFromColors(theme.colors));
+-            paintCurrentTheme(data.customId);
++            applyCustomTheme(theme, false, false);
+             showUploadAlert("正在等待后台确认写入启动器…", "success");
+           }
+         }
+@@ -2285,6 +2310,12 @@ export function buildSkinMenuScript({
+         if (restoreFocus) closeConfirmation({ restoreFocus: true });
+       }
+     };
++    setPersistence = async (enabled) => {
++      assertCurrent();
++      if (typeof enabled !== "boolean") throw new TypeError("常驻状态必须是布尔值");
++      await requestPersistence(enabled);
++      return getPersistenceState();
++    };
+     applyRemotePersistence = (value) => {
+       assertCurrent();
+       if (value.revision <= controlRevision) return false;
+@@ -2516,6 +2547,7 @@ export function buildSkinMenuScript({
+       mode: themeId === null ? "native" : "active",
+       persistenceEnabled: persistence?.persistenceEnabled ?? false,
+       revision: persistence?.revision ?? 0,
++      ...(nativeThemeRestoreRequested ? { nativeThemeRestoreRequested: true } : {}),
+       themeTransitionPending: themePending === true ||
+         controlRequest?.action === "set-theme" ||
+         controlRequest?.action === "publish-user-theme" ||
+@@ -2537,7 +2569,597 @@ export function buildSkinMenuScript({
+       return { transparency, readabilityEnabled };
+     },
+     getPersistenceState,
++    setPersistence,
+   };
+   return true;
+ })()`;
+ }
++
++// 样式主题使用固定的语义标记，不加载主题脚本；切换后清理全部标记与装饰。
++function installThemeDecorations(document, copy, appearance, playIntro = true, createEnergyRenderer) {
++  const previousAppearance = document.documentElement.getAttribute("data-theme");
++  if (appearance === "dark" || appearance === "light") document.documentElement.setAttribute("data-theme", appearance);
++  const sidebarIcons = [
++    ["new-task", /新建任务|新任务|新聊天|New task|New chat/i], ["scheduled", /已安排|自动化|Scheduled|Automations/i],
++    ["plugins", /插件|Plugins/i], ["sites", /站点|Sites/i],
++    ["pull-request", /拉取请求|Pull request/i], ["chat", /^聊天$|^Chat$/i],
++    ["settings", /设置|Settings/i], ["folder", /项目|Projects/i],
++  ];
++  const attribute = "data-heige-theme-glyph";
++  const homeAttribute = "data-heige-theme-home";
++  const logoAttribute = "data-heige-theme-logo";
++  const cardListeners = [];
++  const timers = [];
++  const mode = () => {
++    const variant = document.documentElement.getAttribute("data-theme");
++    document.documentElement.classList.toggle("electron-dark", variant === "dark");
++    document.documentElement.classList.toggle("electron-light", variant === "light");
++  };
++  mode();
++  const appearanceObserver = new MutationObserver(() => {
++    mode();
++    for (const field of particleFields.values()) field.heigeEnergy?.setDark(document.documentElement.getAttribute("data-theme") === "dark");
++  });
++  appearanceObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
++  const tag = (button, name) => {
++    const svg = button.querySelector("svg");
++    if (svg && svg.getAttribute(attribute) !== name) svg.setAttribute(attribute, name);
++  };
++  const observedSizes = new Set();
++  const particleFields = new Map();
++  const particlesEnabled = document.defaultView.getComputedStyle(document.documentElement).getPropertyValue("--heige-gn-particles").trim() === "1";
++  const particleMotion = particlesEnabled ? document.defaultView.matchMedia("(prefers-reduced-motion: reduce)") : null;
++  const powerStages = [{ power: "30", phase: "standby", label: "待机 30%", duration: 12000 }, { power: "50", phase: "active", label: "活跃 50%", duration: 8000 }, { power: "50", phase: "arming", label: "TRANS-AM 起动", duration: 2400 }, { power: "100", phase: "transam", label: "Trans-Am 100%", duration: 4000 }];
++  let powerIndex = 0;
++  let powerTimer = null;
++  let powerStarted = 0;
++  let powerRemaining = powerStages[0].duration;
++  const paintPower = (field) => {
++    const stage = powerStages[powerIndex];
++    field.dataset.heigeGnPower = stage.power;
++    field.dataset.heigeGnPhase = stage.phase;
++    field.heigeCockpit.dataset.phase = stage.phase;
++    field.heigeWake.dataset.phase = stage.phase;
++    const elapsed = stage.duration - powerRemaining + (powerTimer === null ? 0 : document.defaultView.performance.now() - powerStarted);
++    field.heigeCockpit.style.setProperty("--gn-startup-offset", (stage.phase === "arming" ? -elapsed / 1000 : 0) + "s");
++    field.heigeEnergy?.setPhase(stage.phase, elapsed);
++    field.querySelector(".heige-gn-power-label").textContent = field.heigeGpuError ? "GN 动效加载失败" : stage.label;
++  };
++  const schedulePower = () => {
++    if (particleFields.size === 0 || document.hidden || particleMotion.matches) return;
++    powerStarted = document.defaultView.performance.now();
++    powerTimer = setTimeout(() => {
++      powerTimer = null;
++      powerIndex = (powerIndex + 1) % powerStages.length;
++      powerRemaining = powerStages[powerIndex].duration;
++      for (const field of particleFields.values()) paintPower(field);
++      schedulePower();
++    }, powerRemaining);
++  };
++  const pauseParticles = () => {
++    const paused = document.hidden || particleMotion.matches || particleFields.size === 0;
++    for (const field of particleFields.values()) {
++      field.toggleAttribute("data-heige-gn-paused", paused);
++      field.heigeCockpit.toggleAttribute("data-heige-gn-paused", paused);
++      field.heigeWake.toggleAttribute("data-heige-gn-paused", paused);
++      field.heigeEnergy?.setPaused(paused);
++    }
++    if (paused && powerTimer !== null) {
++      clearTimeout(powerTimer);
++      powerTimer = null;
++      powerRemaining = Math.max(0, powerRemaining - (document.defaultView.performance.now() - powerStarted));
++    } else if (!paused && powerTimer === null) schedulePower();
++  };
++  const mountParticles = (main) => {
++    const field = document.createElement("div");
++    field.className = "heige-gn-field";
++    field.setAttribute("aria-hidden", "true");
++    field.setAttribute("data-heige-gn-particles", "");
++    const frame = document.createElement("div");
++    frame.className = "heige-gn-frame";
++    const label = document.createElement("span");
++    label.className = "heige-gn-power-label";
++    frame.appendChild(label);
++    // 同一立绘通过亮度色阶映射呈现全机赤红，保留姿态、透明边缘与装甲明暗。
++    const filterId = "heige-gn-transam-" + document.defaultView.crypto.randomUUID();
++    const filter = document.createElementNS("http://www.w3.org/2000/svg", "svg");
++    filter.setAttribute("width", "0");
++    filter.setAttribute("height", "0");
++    filter.style.position = "absolute";
++    filter.innerHTML = '<defs><filter id="' + filterId + '" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="table" tableValues="0.035 0.43 0.90 1"/><feFuncG type="table" tableValues="0.006 0.028 0.20 0.78"/><feFuncB type="table" tableValues="0.018 0.12 0.33 0.82"/></feComponentTransfer></filter></defs>';
++    frame.appendChild(filter);
++    main.style.setProperty("--heige-transam-filter", 'url("#' + filterId + '")');
++    // 启动特写以独立控制台呈现，完成双半环充能后才进入全机赤红。
++    const cockpit = document.createElement("div");
++    cockpit.className = "heige-gn-cockpit";
++    cockpit.setAttribute("aria-hidden", "true");
++    const gradientId = filterId + "-console";
++    cockpit.innerHTML = '<i class="heige-gn-bezel-left"></i><i class="heige-gn-bezel-right"></i><div class="heige-gn-console-screen"><svg viewBox="0 0 360 300" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="' + gradientId + '" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#a8f4ef"/><stop offset="1" stop-color="#a774ef"/></linearGradient></defs><g class="heige-gn-console-crest" fill="#f1ce91"><path d="M180 88 188 132 180 238 172 132z"/><path d="M174 122 110 98 117 111 168 140 112 117 125 132 169 148 122 141 139 155 173 158zM186 122 250 98 243 111 192 140 248 117 235 132 191 148 238 141 221 155 187 158z"/><ellipse cx="180" cy="104" rx="24" ry="6" fill="none" stroke="#f1ce91" stroke-width="3"/><path d="M159 129q-39 62 18 83M201 129q39 62-18 83" fill="none" stroke="#e5ba81" stroke-width="3"/><path d="m146 155-13-9 4 18 13 7m-4 8-13-4 9 16 15 3m57-39 13-9-4 18-13 7m4 8 13-4-9 16-15 3"/></g><circle class="heige-gn-console-rail" cx="180" cy="150" r="112" pathLength="100"/><circle class="heige-gn-console-charge heige-gn-charge-top" cx="180" cy="150" r="112" pathLength="100" stroke="url(#' + gradientId + ')"/><circle class="heige-gn-console-charge heige-gn-charge-bottom" cx="180" cy="150" r="112" pathLength="100" stroke="url(#' + gradientId + ')"/></svg><div class="heige-gn-console-standby">SYSTEM STAND BY</div><div class="heige-gn-console-title"><b>TRANS-AM</b><span>SYSTEM</span><small>ACT MAX MODE</small></div><div class="heige-gn-console-meter"><i></i></div></div><span class="heige-gn-console-unit">GN-0000 + GNR-010</span>';
++    main.appendChild(cockpit);
++    field.heigeCockpit = cockpit;
++    // 大范围双环单独放在机体后层，不受炉口散点盒裁切。
++    const wake = document.createElement("div");
++    wake.className = "heige-gn-wake";
++    wake.setAttribute("aria-hidden", "true");
++    const wakeFrame = document.createElement("div");
++    wakeFrame.className = "heige-gn-wake-frame";
++    wake.appendChild(wakeFrame);
++    const canvas = document.createElement("canvas");
++    canvas.className = "heige-gn-energy-canvas";
++    canvas.setAttribute("aria-hidden", "true");
++    wake.appendChild(canvas);
++    const reportError = message => {
++      field.heigeGpuError = message;
++      label.textContent = "GN 动效加载失败";
++      document.defaultView.console.error("GN 动效渲染失败：" + message);
++    };
++    try { field.heigeEnergy = createEnergyRenderer(document, canvas, reportError); }
++    catch (error) { canvas.dataset.heigeGnRenderer = "error"; reportError(error.message); }
++    main.prepend(wake);
++    field.heigeWake = wake;
++    for (const side of ["left", "right"]) {
++      const emitter = document.createElement("span");
++      emitter.className = "heige-gn-emitter";
++      emitter.dataset.reactor = side;
++      for (let index = 0; index < 48; index += 1) {
++        const particle = document.createElement("i");
++        particle.className = "heige-gn-particle" + (index % 4 === 0 ? " heige-gn-streak" : "");
++        particle.dataset.gnBand = index < 16 ? "30" : index < 32 ? "50" : "100";
++        const direction = (side === "left" ? -1 : 1) * (index % 6 === 0 ? -1 : 1);
++        particle.style.setProperty("--gn-dx", String(direction * (70 + ((index * 47) % 205))));
++        particle.style.setProperty("--gn-dy", String(-45 - ((index * 61) % 240)));
++        particle.style.setProperty("--gn-duration", (2.8 + (index % 7) * .24) + "s");
++        particle.style.setProperty("--gn-delay", (-index * .137 - (side === "right" ? .6 : 0)) + "s");
++        particle.style.setProperty("--gn-size", (2.6 + (index % 3) * .9) + "px");
++        emitter.appendChild(particle);
++      }
++      frame.appendChild(emitter);
++    }
++    field.appendChild(frame);
++    main.prepend(field);
++    particleFields.set(main, field);
++    paintPower(field);
++    pauseParticles();
++  };
++  const updateLayout = (main, composerNode) => {
++    const field = particleFields.get(main);
++    if (field) {
++      const mainBounds = main.getBoundingClientRect();
++      if (composerNode) {
++        const composerBounds = composerNode.getBoundingClientRect();
++        const maxHeight = Math.max(100, composerBounds.top - mainBounds.top - Math.max(56, mainBounds.height * .04) - 16) + "px";
++        if (field.heigeCockpit.style.getPropertyValue("--gn-console-max-height") !== maxHeight) field.heigeCockpit.style.setProperty("--gn-console-max-height", maxHeight);
++      }
++      const bounds = field.getBoundingClientRect();
++      if (bounds.width > 0 && bounds.height > 0) {
++        // 与同一张 1024×1536 立绘的 contain / 聊天裁切口径一致。
++        const home = main.hasAttribute(homeAttribute);
++        const width = home ? Math.min(bounds.width, bounds.height * 2 / 3) : bounds.width;
++        const height = width * 1.5;
++        const frame = field.firstElementChild;
++        const values = { width: width + "px", height: height + "px", top: ((bounds.height - height) * (home ? 1 : .08)) + "px", "--gn-unit": (width / 1024) + "px" };
++        for (const [key, value] of Object.entries(values)) {
++          if (frame.style.getPropertyValue(key) !== value) frame.style.setProperty(key, value);
++        }
++        const left = bounds.left - mainBounds.left + bounds.width - width;
++        const top = bounds.top - mainBounds.top + (bounds.height - height) * (home ? 1 : .08);
++        const wakeValues = { width: width + "px", height: height + "px", left: left + "px", top: top + "px" };
++        for (const [key, value] of Object.entries(wakeValues)) {
++          if (field.heigeWake.firstElementChild.style.getPropertyValue(key) !== value) field.heigeWake.firstElementChild.style.setProperty(key, value);
++        }
++        field.heigeEnergy?.resize(mainBounds.width, mainBounds.height, left, top, width, height);
++      }
++    }
++    const stage = main.querySelector('[data-heige-theme-stage]');
++    if (stage?.hasAttribute(homeAttribute) && copy?.card1) {
++      const bounds = main.getBoundingClientRect();
++      const composer = composerNode?.getBoundingClientRect();
++      if (bounds.width > 0 && bounds.height > 0 && composer?.height > 0) {
++        const top = composer.top - bounds.top;
++        const available = Math.max(150, top - bounds.height * .42 - 24);
++        const width = Math.min(bounds.width * .54, 700, (available - 16) * 1.9 + 16);
++        const cssWidth = width + "px";
++        const cssBottom = (bounds.height - top + 24) + "px";
++        if (stage.style.getPropertyValue("--heige-cards-width") !== cssWidth) stage.style.setProperty("--heige-cards-width", cssWidth);
++        if (stage.style.getPropertyValue("--heige-cards-bottom") !== cssBottom) stage.style.setProperty("--heige-cards-bottom", cssBottom);
++      }
++    }
++  };
++  const sizeObserver = new ResizeObserver(() => {
++    for (const main of observedSizes) {
++      if (main.matches('.main-surface,[data-app-shell-main-surface="default"]')) {
++        updateLayout(main, main.querySelector('[data-codex-composer-root]'));
++      }
++    }
++  });
++  const annotate = () => {
++    for (const [main, field] of particleFields) {
++      if (!main.isConnected || main.closest('[data-app-shell-active-page="false"]')) {
++        field.heigeEnergy?.dispose(); field.heigeWake.remove(); field.heigeCockpit.remove(); field.remove(); main.style.removeProperty("--heige-transam-filter"); particleFields.delete(main);
++      }
++    }
++    if (particlesEnabled) pauseParticles();
++    for (const node of observedSizes) {
++      if (!node.isConnected || node.closest('[data-app-shell-active-page="false"]')) {
++        sizeObserver.unobserve(node); observedSizes.delete(node);
++      }
++    }
++    for (const main of document.querySelectorAll('.main-surface,[data-app-shell-main-surface="default"]')) {
++      if (main.closest('[data-app-shell-active-page="false"]')) continue;
++      const isHome = Boolean(main.querySelector('[data-testid="home-icon"],[data-codex-composer-root][data-composer-placement="home"],.group\\/home-suggestions'));
++      main.toggleAttribute(homeAttribute, isHome);
++      if (isHome && !main.querySelector('[data-heige-theme-stage]')) {
++        const stage = document.createElement("div");
++        stage.setAttribute("data-heige-theme-stage", "");
++        stage.setAttribute(homeAttribute, "");
++        stage.setAttribute("aria-hidden", "true");
++        stage.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:auto;";
++        const orbit = document.createElement("div");
++        orbit.className = "heige-theme-reactor-orbit";
++        stage.appendChild(orbit);
++        const hero = document.createElement("div");
++        hero.className = "heige-theme-hero";
++        for (const [className, text] of [["title", copy?.headline], ["sub", copy?.tagline]]) {
++          const line = document.createElement("div");
++          line.className = "heige-theme-hero-" + className;
++          line.textContent = text ?? "";
++          hero.appendChild(line);
++        }
++        stage.appendChild(hero);
++        // 建议卡只填入提示词，不发送消息，也不覆盖用户已有草稿。
++        if (copy?.card1) {
++          stage.removeAttribute("aria-hidden");
++          hero.setAttribute("aria-hidden", "true");
++          orbit.setAttribute("aria-hidden", "true");
++          const cards = document.createElement("div");
++          cards.className = "heige-theme-cards";
++          for (let index = 1; index <= 4; index += 1) {
++            const card = document.createElement("button");
++            card.type = "button";
++            card.className = "heige-theme-card";
++            card.setAttribute("data-heige-theme-card", String(index));
++            const caption = document.createElement("span");
++            caption.className = "heige-theme-card-caption";
++            caption.textContent = copy["card" + index] ?? "";
++            card.appendChild(caption);
++            card.setAttribute("aria-label", caption.textContent + "，填入建议任务");
++            card.title = "填入建议任务，不会自动发送";
++            const onPick = () => {
++              const editor = main.querySelector('[data-codex-composer],[contenteditable="true"]');
++              const prompt = copy["cardPrompt" + index];
++              if (!editor || !prompt) return;
++              editor.focus();
++              const range = document.createRange();
++              range.selectNodeContents(editor);
++              range.collapse(false);
++              const selection = document.getSelection();
++              selection.removeAllRanges();
++              selection.addRange(range);
++              if (!document.execCommand("insertText", false, (editor.textContent.trim() ? "\n\n" : "") + prompt)) {
++                throw new Error("原生输入框未接受建议任务");
++              }
++            };
++            card.addEventListener("click", onPick);
++            cardListeners.push([card, onPick]);
++            cards.appendChild(card);
++          }
++          stage.appendChild(cards);
++        }
++        main.prepend(stage);
++      }
++      const stage = main.querySelector('[data-heige-theme-stage]');
++      stage?.toggleAttribute(homeAttribute, isHome);
++      if (particlesEnabled && !particleFields.has(main)) mountParticles(main);
++      const composerNode = main.querySelector('[data-codex-composer-root]');
++      for (const node of [main, composerNode]) {
++        if (node && !observedSizes.has(node)) { observedSizes.add(node); sizeObserver.observe(node); }
++      }
++      updateLayout(main, composerNode);
++    }
++    for (const button of document.querySelectorAll(".app-shell-left-panel :is(button,a)")) {
++      const text = [button.getAttribute("aria-label"), button.textContent].filter(Boolean).join(" ").trim();
++      const rule = sidebarIcons.find(([, pattern]) => pattern.test(text));
++      if (rule) tag(button, rule[0]);
++      if (/^搜索$|^Search$/i.test(text)) tag(button, "search");
++      const title = button.textContent.replace(/\s+/g, " ").trim();
++      if (title === "Codex" || /^ChatGPT\s*(工作|Work)$/i.test(title)) {
++        const logo = title === "Codex" ? "codex" : "chatgpt-work";
++        if (button.getAttribute(logoAttribute) !== logo) button.setAttribute(logoAttribute, logo);
++      }
++    }
++    for (const button of document.querySelectorAll(".composer-surface-chrome button,[data-composer-surface-variant] button")) {
++      const aria = button.getAttribute("aria-label") ?? "";
++      if (/添加文件|add file|attach/i.test(aria)) tag(button, "attach");
++      else if (/听写|dictat|microphone/i.test(aria)) tag(button, "mic");
++      else if (/sol|spark|codex|gpt/i.test(button.textContent)) tag(button, "model");
++    }
++    document.querySelectorAll('.group\\/home-suggestions button').forEach((button, index) => {
++      const icon = ["explore", "build", "review", "fix"][index];
++      if (icon) tag(button, icon);
++    });
++  };
++  annotate();
++  const introArt = document.defaultView.getComputedStyle(document.documentElement).getPropertyValue("--cts-asset-intro").trim();
++  const reducedMotion = document.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
++  let intro = null;
++  if (playIntro && introArt && !reducedMotion) {
++    intro = document.createElement("div");
++    intro.id = "heige-theme-intro";
++    intro.setAttribute("aria-hidden", "true");
++    for (const [tag, className] of [["i", "cts-intro-rays"], ["b", "cts-intro-figure"], ["u", "cts-intro-flash"]]) {
++      const node = document.createElement(tag);
++      node.className = className;
++      intro.appendChild(node);
++    }
++    document.body.appendChild(intro);
++    timers.push(setTimeout(() => intro?.remove(), 2720));
++  }
++  const dismissIntro = () => intro?.remove();
++  document.defaultView.addEventListener("pointerdown", dismissIntro, { once: true, capture: true });
++  document.defaultView.addEventListener("keydown", dismissIntro, { once: true, capture: true });
++  let scheduled = 0;
++  const scheduleAnnotate = () => {
++    if (scheduled) return;
++    scheduled = document.defaultView.requestAnimationFrame(() => { scheduled = 0; annotate(); });
++  };
++  const observer = new MutationObserver((records) => {
++    const controls = 'main,aside,[data-app-shell-main-surface],[data-composer-surface-variant],[data-codex-composer-root]';
++    if (records.some((record) => {
++      if (record.type === "attributes") return true;
++      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
++      if (target?.closest('[data-turn-response],[data-response-annotation-conversation],[data-composer-markdown],[data-heige-theme-stage],#heige-codex-skin-menu,#heige-theme-intro')) return false;
++      return Boolean(target?.closest('.app-shell-left-panel,[data-composer-surface-variant],.composer-surface-chrome'))
++        || [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeType === 1 && (node.matches(controls) || node.querySelector(controls)));
++    })) scheduleAnnotate();
++  });
++  observer.observe(document.body, { childList: true, subtree: true, attributes: true,
++    attributeFilter: ["data-app-shell-active-page", "data-composer-placement"] });
++  document.defaultView.addEventListener("resize", scheduleAnnotate);
++  const onParticleMotion = () => { pauseParticles(); for (const field of particleFields.values()) paintPower(field); scheduleAnnotate(); };
++  if (particlesEnabled) {
++    document.addEventListener("visibilitychange", pauseParticles);
++    particleMotion.addEventListener("change", onParticleMotion);
++  }
++  return () => {
++    observer.disconnect();
++    sizeObserver.disconnect();
++    observedSizes.clear();
++    for (const [main, field] of particleFields) {
++      field.heigeEnergy?.dispose(); field.heigeWake.remove(); field.heigeCockpit.remove(); field.remove(); main.style.removeProperty("--heige-transam-filter");
++    }
++    particleFields.clear();
++    if (powerTimer !== null) clearTimeout(powerTimer);
++    powerTimer = null;
++    document.removeEventListener("visibilitychange", pauseParticles);
++    particleMotion?.removeEventListener("change", onParticleMotion);
++    appearanceObserver.disconnect();
++    if (scheduled) document.defaultView.cancelAnimationFrame(scheduled);
++    for (const timer of timers) clearTimeout(timer);
++    for (const [card, listener] of cardListeners) card.removeEventListener("click", listener);
++    intro?.remove();
++    document.defaultView.removeEventListener("resize", scheduleAnnotate);
++    document.defaultView.removeEventListener("pointerdown", dismissIntro, true);
++    document.defaultView.removeEventListener("keydown", dismissIntro, true);
++    if (document.documentElement.getAttribute("data-theme") === appearance) {
++      if (previousAppearance === null) document.documentElement.removeAttribute("data-theme");
++      else document.documentElement.setAttribute("data-theme", previousAppearance);
++    }
++    for (const stage of document.querySelectorAll('[data-heige-theme-stage]')) stage.remove();
++    for (const name of [attribute, homeAttribute, logoAttribute]) {
++      for (const node of document.querySelectorAll("[" + name + "]")) node.removeAttribute(name);
++    }
++  };
++}
++
++// 图片在一代主题菜单内共享 Blob，避免把数 MB 的 base64 留在实时计算样式中。
++function materializeThemeAssets(themes) {
++  const assets = new Map();
++  for (const theme of themes) {
++    if (!theme.decorated) continue;
++    theme.css = theme.css.replace(/url\("(data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+)"\)/g, (_match, dataUrl) => {
++      let url = assets.get(dataUrl);
++      if (!url) {
++        const comma = dataUrl.indexOf(",");
++        const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (character) => character.charCodeAt(0));
++        url = URL.createObjectURL(new Blob([bytes], { type: dataUrl.slice(5, dataUrl.indexOf(";")) }));
++        assets.set(dataUrl, url);
++      }
++      theme.dataUrl ??= url;
++      return "url(" + JSON.stringify(url) + ")";
++    });
++  }
++  return () => {
++    for (const url of assets.values()) URL.revokeObjectURL(url);
++    assets.clear();
++  };
++}
++
++// 爆发阶段在独立画布内绘制体积光；每帧只提交时间，不扫描或改写页面。
++function createGnEnergyRenderer(document, canvas, reportError) {
++  const view = document.defaultView;
++  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: "low-power" });
++  if (!gl) throw new Error("WebGL2 画布不可用");
++  const shaders = [];
++  let program = null, buffer = null, texture = null;
++  const release = () => {
++    if (buffer) gl.deleteBuffer(buffer);
++    if (texture) gl.deleteTexture(texture);
++    if (program) gl.deleteProgram(program);
++    for (const shader of shaders) gl.deleteShader(shader);
++  };
++  const compile = (type, source) => {
++    const shader = gl.createShader(type);
++    shaders.push(shader);
++    gl.shaderSource(shader, source);
++    gl.compileShader(shader);
++    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
++    return shader;
++  };
++  try {
++    const vertex = compile(gl.VERTEX_SHADER, `#version 300 es
++in vec2 position;
++void main(){gl_Position=vec4(position,0.0,1.0);}`);
++    const fragment = compile(gl.FRAGMENT_SHADER, `#version 300 es
++precision highp float;
++precision highp sampler3D;
++uniform vec2 resolution;
++uniform vec2 viewport;
++uniform vec4 hero;
++uniform float time;
++uniform float dark;
++uniform sampler3D noiseVolume;
++out vec4 color;
++float noise3(vec3 p){return texture(noiseVolume,p).r;}
++float turbulence(vec3 p){return noise3(p)*0.58+noise3(p*2.13+0.17)*0.29+noise3(p*5.71-0.23)*0.13;}
++vec3 field(vec3 p,vec3 origin,vec3 normal,float side,float age){
++  float progress=smoothstep(0.0,3.4,age);
++  float radius=0.035+1.9*pow(progress,0.78);
++  vec3 q=p-origin-vec3(-side*0.2*progress,0.62*progress,0.0);
++  float plane=dot(q,normal);
++  float radial=length(q-plane*normal)-radius;
++  float tube=0.065+0.09*progress;
++  if(abs(plane)>tube*4.5||abs(radial)>tube*5.0)return vec3(0.0);
++  vec3 material=q/max(radius,0.18);
++  vec3 drift=vec3(age*0.09,age*0.04,-age*0.14);
++  float clouds=turbulence(material*0.72+drift);
++  float disturbed=radial+(clouds-0.5)*tube*2.8;
++  float d2=disturbed*disturbed+plane*plane;
++  float fog=exp(-d2/(tube*tube*4.0));
++  vec3 tangent=normalize(cross(normal,vec3(0.0,0.0,1.0)));
++  vec3 across=cross(normal,tangent);
++  float angle=atan(dot(q,across),dot(q,tangent));
++  float strands=turbulence(vec3(angle*0.12,radial/tube*0.15-age*0.22,plane/tube*0.12));
++  float core=exp(-d2/(tube*tube*0.7))*(0.55+strands*0.85);
++  float grain=pow(noise3(material*6.3+drift*1.7),14.0)*18.0*fog;
++  float gather=smoothstep(0.3,1.65,age);
++  float density=mix(grain*1.8,core*3.6+fog*0.16+grain*0.12,gather);
++  vec3 hue=mix(vec3(1.0,0.018,0.15),vec3(1.0,0.81,0.9),clamp(core*2.0+grain*2.5,0.0,1.0));
++  return hue*density;
++}
++void main(){
++  vec2 pixel=vec2(gl_FragCoord.x/resolution.x*viewport.x,(1.0-gl_FragCoord.y/resolution.y)*viewport.y);
++  vec2 local=(pixel-hero.xy)/hero.z*1024.0;
++  vec2 xy=(local-vec2(520.0,250.0))/600.0;
++  float age=clamp(time,0.0,4.0);
++  float fade=smoothstep(0.02,0.22,age)*(1.0-smoothstep(3.1,4.0,age));
++  vec3 left=vec3(-0.365,-0.0433,0.0),right=vec3(0.4533,-0.0783,0.0);
++  float reach=0.8+2.3*smoothstep(0.0,3.4,age);
++  if(min(length(xy-left.xy),length(xy-right.xy))>reach){color=vec4(0.0);return;}
++  vec3 total=vec3(0.0);
++  vec3 n1=normalize(vec3(-0.55,0.35,0.76)),n2=normalize(vec3(0.65,0.65,0.39));
++  for(int stepIndex=0;stepIndex<32;stepIndex++){
++    float z=-2.0+(float(stepIndex)+0.5)*0.125;
++    vec3 p=vec3(xy,z);
++    total+=(field(p,left,n1,-1.0,age)+field(p,right,n2,1.0,age))*0.125;
++  }
++  float flash=exp(-pow((age-1.5)/0.47,2.0));
++  vec2 dl=xy-left.xy,dr=xy-right.xy;
++  float source=exp(-dot(dl,dl)/0.018)+exp(-dot(dr,dr)/0.018);
++  float bloom=exp(-dot(dl,dl)/0.16)+exp(-dot(dr,dr)/0.16);
++  float rays=exp(-abs(dl.y)/0.009)/(1.0+dl.x*dl.x*12.0)+exp(-abs(dr.y)/0.009)/(1.0+dr.x*dr.x*12.0);
++  total+=vec3(1.0,0.92,0.96)*(source*(0.4+flash*0.8)+bloom*flash*0.85+rays*flash*0.3);
++  vec3 light=vec3(1.0)-exp(-total*mix(3.8,5.2,dark));
++  float peak=max(light.r,max(light.g,light.b));
++  float alpha=peak*fade;
++  color=vec4(light/max(peak,0.0001)*alpha,alpha);
++}`);
++    program = gl.createProgram();
++    gl.attachShader(program, vertex);
++    gl.attachShader(program, fragment);
++    gl.linkProgram(program);
++    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
++    gl.useProgram(program);
++    buffer = gl.createBuffer();
++    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
++    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
++    const position = gl.getAttribLocation(program, "position");
++    gl.enableVertexAttribArray(position);
++    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
++    texture = gl.createTexture();
++    gl.activeTexture(gl.TEXTURE0);
++    gl.bindTexture(gl.TEXTURE_3D, texture);
++    const noise = new Uint8Array(32 * 32 * 32);
++    let seed = 7801;
++    for (let index = 0; index < noise.length; index += 1) { seed = (seed * 1664525 + 1013904223) >>> 0; noise[index] = seed >>> 24; }
++    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 32, 32, 32, 0, gl.RED, gl.UNSIGNED_BYTE, noise);
++    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
++    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
++    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
++    gl.uniform1i(gl.getUniformLocation(program, "noiseVolume"), 0);
++  } catch (error) {
++    release();
++    throw error;
++  }
++  const uniforms = Object.fromEntries(["resolution", "viewport", "hero", "time", "dark"].map(name => [name, gl.getUniformLocation(program, name)]));
++  let phase = "standby", paused = false, running = false, disposed = false, failed = false;
++  let raf = 0, elapsed = 0, started = 0, lastFrame = -Infinity, frames = 0, firstDraw = 0, lastDraw = 0, maxGap = 0;
++  let width = 0, height = 0;
++  const age = () => elapsed + (running ? view.performance.now() - started : 0);
++  const stop = () => {
++    if (running) elapsed += view.performance.now() - started;
++    running = false;
++    if (raf) view.cancelAnimationFrame(raf);
++    raf = 0;
++  };
++  const paint = now => {
++    gl.uniform1f(uniforms.time, age() / 1000);
++    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
++    if (frames === 0) firstDraw = now;
++    else maxGap = Math.max(maxGap, now - lastDraw);
++    lastDraw = now;
++    frames += 1;
++  };
++  const render = now => {
++    if (!running) return;
++    if (age() >= 4000) { gl.clear(gl.COLOR_BUFFER_BIT); stop(); return; }
++    if (now - lastFrame >= 1000 / 30 - 0.5) { paint(now); lastFrame = now; }
++    raf = view.requestAnimationFrame(render);
++  };
++  const start = () => {
++    if (phase !== "transam" || paused || running || disposed || failed || width === 0) return;
++    running = true;
++    started = view.performance.now();
++    lastFrame = -Infinity;
++    raf = view.requestAnimationFrame(render);
++  };
++  const onLost = event => {
++    event.preventDefault();
++    stop();
++    failed = true;
++    canvas.dataset.heigeGnRenderer = "lost";
++    reportError("图形上下文已中断");
++  };
++  canvas.addEventListener("webglcontextlost", onLost);
++  canvas.dataset.heigeGnRenderer = "webgl2-volume";
++  gl.uniform1f(uniforms.dark, document.documentElement.getAttribute("data-theme") === "dark" ? 1 : 0);
++  return {
++    setPhase(next, elapsedMs) {
++      stop();
++      phase = next;
++      elapsed = next === "transam" ? elapsedMs : 0;
++      frames = 0; firstDraw = 0; lastDraw = 0; maxGap = 0;
++      gl.clear(gl.COLOR_BUFFER_BIT);
++      if (phase === "transam" && width > 0 && !failed && !paused) paint(view.performance.now());
++      start();
++    },
++    setPaused(value) { paused = value; if (paused) stop(); else start(); },
++    setDark(value) { gl.uniform1f(uniforms.dark, value ? 1 : 0); },
++    resize(mainWidth, mainHeight, left, top, heroWidth, heroHeight) {
++      const ratio = Math.min(1, 760 / mainWidth, 620 / mainHeight);
++      const nextWidth = Math.max(1, Math.round(mainWidth * ratio)), nextHeight = Math.max(1, Math.round(mainHeight * ratio));
++      if (width !== nextWidth || height !== nextHeight) { width = nextWidth; height = nextHeight; canvas.width = width; canvas.height = height; gl.viewport(0, 0, width, height); }
++      gl.uniform2f(uniforms.resolution, width, height);
++      gl.uniform2f(uniforms.viewport, mainWidth, mainHeight);
++      gl.uniform4f(uniforms.hero, left, top, heroWidth, heroHeight);
++      start();
++    },
++    get status() { return { kind: "webgl2-volume", phase, paused, running, disposed, failed, frames, elapsedMs: age(), width, height, drawSpanMs: lastDraw - firstDraw, maxFrameGapMs: maxGap }; },
++    dispose() {
++      stop();
++      disposed = true;
++      canvas.removeEventListener("webglcontextlost", onLost);
++      release();
++      canvas.dataset.heigeGnRenderer = "disposed";
++    },
++  };
++}
+diff --git a/src/target-classifier.mjs b/src/target-classifier.mjs
+index 5d9c206..e1777f8 100644
+--- a/src/target-classifier.mjs
++++ b/src/target-classifier.mjs
+@@ -28,6 +28,8 @@ export function classifyCodexTarget(target) {
+     return "unknown";
+   }
+   const keys = [...url.searchParams.keys()];
++  if (keys.length === 1 && keys[0] === "initialRoute"
++    && /^\/local\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(url.searchParams.get("initialRoute") ?? "")) return "main";
+   if (
+     keys.length === 1 &&
+     keys[0] === "initialRoute" &&
+diff --git a/src/theme-schema.mjs b/src/theme-schema.mjs
+index 253a6c6..e5feefa 100644
+--- a/src/theme-schema.mjs
++++ b/src/theme-schema.mjs
+@@ -9,6 +9,7 @@ import {
+   win32,
+ } from "node:path";
+ 
++import { validateCodexTheme } from "./native-theme-schema.mjs";
+ import { THEME_SCHEMA_VERSION } from "./constants.mjs";
+ import { validateImageMetadata } from "./image-metadata.mjs";
+ import {
+@@ -19,7 +20,7 @@ import {
+ } from "./resource-limits.mjs";
+ 
+ const COLOR_KEYS = ["accent", "secondary", "surface", "text"];
+-const COPY_KEYS = ["brand", "headline", "tagline"];
++const COPY_KEYS = ["brand", "headline", "tagline", "card1", "card2", "card3", "card4", "cardPrompt1", "cardPrompt2", "cardPrompt3", "cardPrompt4"];
+ const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+ const IMAGE_MIME = new Map([
+   [".png", "image/png"],
+@@ -184,6 +185,7 @@ export function validateThemeManifest(input) {
+     thumbnailZoom: normalizeThumbnailZoom(input.thumbnailZoom),
+     colors: normalizeColors(input.colors),
+     copy: normalizeCopy(input.copy),
++    ...(input.css === undefined ? {} : { css: normalizeStylesheetPath(input.css) }),
+   };
+ }
+ 
+@@ -239,22 +241,29 @@ export async function loadTheme(themeDir) {
+   }
+   const raw = parseBoundedJson(manifestBytes);
+   const manifest = validateThemeManifest(raw);
++  if (raw.codexTheme !== undefined) {
++    const errors = validateCodexTheme(raw.codexTheme);
++    if (errors.length) throw new Error(errors.join("; "));
++  }
+   const hero = await resolveAsset(root, realRoot, manifest.hero, "hero");
+   const logo = manifest.logo ? await resolveAsset(root, realRoot, manifest.logo, "logo") : null;
+   const polaroid = manifest.polaroid ? await resolveAsset(root, realRoot, manifest.polaroid, "polaroid") : null;
++  const stylesheet = manifest.css ? await loadThemeStylesheet(root, realRoot, manifest.css) : null;
+   const resourceBytes = sumWithinLimit(
+-    [manifestBytes.byteLength, hero.bytes, logo?.bytes ?? 0, polaroid?.bytes ?? 0],
++    [manifestBytes.byteLength, hero.bytes, logo?.bytes ?? 0, polaroid?.bytes ?? 0, stylesheet?.bytes ?? 0],
+     RESOURCE_LIMITS.themeBytes,
+     "theme",
+   );
+ 
+   return {
+     manifest,
++    ...(raw.codexTheme === undefined ? {} : { nativeTheme: raw.codexTheme }),
+     heroPath: hero.path,
+     logoPath: logo?.path ?? null,
+     polaroidPath: polaroid?.path ?? null,
+     manifestBytes: manifestBytes.byteLength,
+     resourceBytes,
++    ...(stylesheet ? { customCss: stylesheet.text } : {}),
+     assetMetadata: {
+       hero: hero.metadata,
+       logo: logo?.metadata ?? null,
+@@ -268,3 +277,19 @@ export async function loadTheme(themeDir) {
+     root,
+   };
+ }
++
++// 本机可信主题可附带独立 CSS，路径和资源预算沿用现有主题边界。
++function normalizeStylesheetPath(value) {
++  if (typeof value !== "string" || !value.trim() || isAbsolute(value) || win32.isAbsolute(value)
++    || value.split(/[\\/]+/).includes("..") || extname(value).toLowerCase() !== ".css") {
++    throw new Error("theme css must be a relative CSS file inside the theme directory");
++  }
++  return value;
++}
++
++async function loadThemeStylesheet(root, realRoot, relativePath) {
++  const path = resolve(root, relativePath);
++  if (!isInside(realRoot, await realpath(path))) throw new Error("theme css escapes the theme directory");
++  const { bytes } = await readBoundedFile(path, { maxBytes: RESOURCE_LIMITS.assetBytes, label: "theme css" });
++  return { bytes: bytes.byteLength, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
++}
+diff --git a/src/vendor-capnweb-LICENSE.txt b/src/vendor-capnweb-LICENSE.txt
+new file mode 100644
+index 0000000..728fb89
+--- /dev/null
++++ b/src/vendor-capnweb-LICENSE.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2025 Cloudflare, Inc.
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/src/vendor-capnweb-browser.js b/src/vendor-capnweb-browser.js
+new file mode 100644
+index 0000000..165ecbe
+--- /dev/null
++++ b/src/vendor-capnweb-browser.js
+@@ -0,0 +1 @@
++var HeigeCapnWeb=(()=>{var $=Object.defineProperty;var Re=Object.getOwnPropertyDescriptor;var ke=Object.getOwnPropertyNames;var Ee=Object.prototype.hasOwnProperty;var ve=(t,e)=>{for(var r in e)$(t,r,{get:e[r],enumerable:!0})},Se=(t,e,r,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let s of ke(e))!Ee.call(t,s)&&s!==r&&$(t,s,{get:()=>e[s],enumerable:!(i=Re(e,s))||i.enumerable});return t};var Ae=t=>Se($({},"__esModule",{value:!0}),t);var nt={};ve(nt,{newMessagePortRpcSession:()=>ge});var Te=Symbol("workers-module");Symbol.dispose||(Symbol.dispose=Symbol.for("dispose"));Symbol.asyncDispose||(Symbol.asyncDispose=Symbol.for("asyncDispose"));Promise.withResolvers||(Promise.withResolvers=function(){let t,e;return{promise:new Promise((r,i)=>{t=r,e=i}),resolve:t,reject:e}});var C=globalThis[Te],J=C?C.RpcTarget:class{},Pe=(async function(){}).constructor,xe=typeof Buffer<"u"?Buffer.prototype:void 0;function R(t){switch(typeof t){case"boolean":case"number":case"string":return"primitive";case"undefined":return"undefined";case"object":case"function":break;case"bigint":return"bigint";default:return"unsupported"}if(t===null)return"primitive";let e=Object.getPrototypeOf(t);switch(e){case Object.prototype:return"object";case Function.prototype:case Pe.prototype:return"function";case Array.prototype:return"array";case Date.prototype:return"date";case RegExp.prototype:return"regexp";case Set.prototype:return"set";case Map.prototype:return"map";case Uint8Array.prototype:case xe:case ArrayBuffer.prototype:case DataView.prototype:case Int8Array.prototype:case Uint8ClampedArray.prototype:case Int16Array.prototype:case Uint16Array.prototype:case Int32Array.prototype:case Uint32Array.prototype:case BigInt64Array.prototype:case BigUint64Array.prototype:case Float32Array.prototype:case Float64Array.prototype:return"bytes";case WritableStream.prototype:return"writable";case ReadableStream.prototype:return"readable";case URL.prototype:return"url";case Headers.prototype:return"headers";case Request.prototype:return"request";case Response.prototype:return"response";case Blob.prototype:return"blob";case k.prototype:return"stub";case f.prototype:return"rpc-promise";default:if(C){if(e==C.RpcStub.prototype||t instanceof C.ServiceStub)return"rpc-target";if(e==C.RpcPromise.prototype||e==C.RpcProperty.prototype)return"rpc-thenable"}return t instanceof J?"rpc-target":t instanceof Error?"error":"unsupported"}}function re(){throw new Error("RPC map() implementation was not loaded.")}var z={applyMap:re,sendMap:re};function _(){throw new Error("Stream implementation was not loaded.")}var d={createWritableStreamHook:_,createWritableStreamFromHook:_,createReadableStreamHook:_},E=class{stream(t,e){let r=this.call(t,e),i;try{i=r.pull()}catch(n){throw r.dispose(),n}let s;return i instanceof Promise?s=i.then(n=>{n.dispose()}):(i.dispose(),s=Promise.resolve()),{promise:s}}},y=class extends E{error;constructor(t){super(),this.error=t}call(t,e){return e.dispose(),this}map(t,e,r){for(let i of e)i.dispose();return this}get(t){return this}dup(){return this}pull(){return Promise.reject(this.error)}ignoreUnhandledRejections(){}dispose(){}onBroken(t){try{t(this.error)}catch(e){Promise.resolve(e)}}},ae=new y(new Error("Attempted to use RPC stub after it has been disposed.")),F=(t,e,r)=>t.call(e,r);function Ie(t,e){let r=F;F=t;try{return e()}finally{F=r}}var g=Symbol("realStub"),Ce={apply(t,e,r){let i=t.raw;return new f(F(i.hook,i.pathIfPromise||[],m.fromAppParams(r)),[])},get(t,e,r){let i=t.raw;return e===g?i:e in f.prototype?i[e]:typeof e=="string"?new f(i.hook,i.pathIfPromise?[...i.pathIfPromise,e]:[e]):e===Symbol.dispose&&(!i.pathIfPromise||i.pathIfPromise.length==0)?()=>{i.hook.dispose(),i.hook=ae}:void 0},has(t,e){let r=t.raw;return e===g?!0:e in f.prototype?e in r:typeof e=="string"?!0:e===Symbol.dispose&&(!r.pathIfPromise||r.pathIfPromise.length==0)},construct(t,e){throw new Error("An RPC stub cannot be used as a constructor.")},defineProperty(t,e,r){throw new Error("Can't define properties on RPC stubs.")},deleteProperty(t,e){throw new Error("Can't delete properties on RPC stubs.")},getOwnPropertyDescriptor(t,e){},getPrototypeOf(t){return Object.getPrototypeOf(t.raw)},isExtensible(t){return!1},ownKeys(t){return[]},preventExtensions(t){return!0},set(t,e,r,i){throw new Error("Can't assign properties on RPC stubs.")},setPrototypeOf(t,e){throw new Error("Can't override prototype of RPC stubs.")}},k=class G extends J{constructor(e,r){if(super(),!(e instanceof E)){let s=e;if(s instanceof J||s instanceof Function?e=U.create(s,void 0):e=new w(m.fromAppReturn(s)),r)throw new TypeError("RpcStub constructor expected one argument, received two.")}this.hook=e,this.pathIfPromise=r;let i=()=>{};return i.raw=this,new Proxy(i,Ce)}hook;pathIfPromise;dup(){let e=this[g];return e.pathIfPromise?new G(e.hook.get(e.pathIfPromise)):new G(e.hook.dup())}onRpcBroken(e){this[g].hook.onBroken(e)}map(e){let{hook:r,pathIfPromise:i}=this[g];return z.sendMap(r,i||[],e)}toString(){return"[object RpcStub]"}},f=class extends k{constructor(t,e){if(t instanceof E)super(t,e??[]);else{if(e!==void 0)throw new TypeError("RpcPromise constructor expected one argument, received two.");let r=R(t);if(r==="rpc-promise"){let i=D(t);if(i.pathIfPromise.length>0)super(i.hook,i.pathIfPromise);else{let s=i.hook;i.hook=ae,super(s,[])}}else if(r==="rpc-thenable")super(U.create(t,void 0),[]);else{let i=new M(Promise.resolve(t).then(s=>new w(m.fromAppReturn(s))));i.ignoreUnhandledRejections(),super(i,[])}}}then(t,e){return q(this).then(...arguments)}catch(t){return q(this).catch(...arguments)}finally(t){return q(this).finally(...arguments)}toString(){return"[object RpcPromise]"}};function Be(t){let{hook:e,pathIfPromise:r}=t[g];return r&&r.length>0?e.get(r):e}function Ue(t){let{hook:e,pathIfPromise:r}=t[g];return r?e.get(r):e.dup()}function X(t){let{hook:e,pathIfPromise:r}=t[g];if(!(r&&r.length>0))return e}function se(t){return t[g].hook}function D(t){return t[g]}async function q(t){let{hook:e,pathIfPromise:r}=t[g];return r.length>0&&(e=e.get(r)),(await e.pull()).deliverResolve()}function le(t){return typeof t=="string"||typeof t=="number"?t:{mapKey:t}}var m=class b{value;source;hooks;promises;static fromAppParams(e){return new b(e,"params")}static fromAppReturn(e){return new b(e,"return")}static fromArray(e){let r=[],i=[],s=[];for(let n of e){n.ensureDeepCopied();for(let a of n.hooks)r.push(a);for(let a of n.promises)a.parent===n&&(a={parent:s,property:s.length,promise:a.promise}),i.push(a);s.push(n.value)}return new b(s,"owned",r,i)}static forEvaluate(e,r){return new b(null,"owned",e,r)}static deepCopyFrom(e,r,i){let s=new b(null,"owned",[],[]);return s.value=s.deepCopy(e,r,"value",s,!0,i),s}constructor(e,r,i,s){this.value=e,this.source=r,this.hooks=i,this.promises=s}rpcTargets;getHookForRpcTarget(e,r,i=!0){if(this.source==="params"){if(i){let s=e;typeof s.dup=="function"&&(e=s.dup())}return U.create(e,r)}else if(this.source==="return"){let s=this.rpcTargets?.get(e);return s?i?s.dup():(this.rpcTargets?.delete(e),s):(s=U.create(e,r),i?(this.rpcTargets||(this.rpcTargets=new Map),this.rpcTargets.set(e,s),s.dup()):s)}else throw new Error("owned payload shouldn't contain raw RpcTargets")}getHookForWritableStream(e,r,i=!0){if(this.source==="params")return d.createWritableStreamHook(e);if(this.source==="return"){let s=this.rpcTargets?.get(e);return s?i?s.dup():(this.rpcTargets?.delete(e),s):(s=d.createWritableStreamHook(e),i?(this.rpcTargets||(this.rpcTargets=new Map),this.rpcTargets.set(e,s),s.dup()):s)}else throw new Error("owned payload shouldn't contain raw WritableStreams")}getHookForReadableStream(e,r,i=!0){if(this.source==="params")return d.createReadableStreamHook(e);if(this.source==="return"){let s=this.rpcTargets?.get(e);return s?i?s.dup():(this.rpcTargets?.delete(e),s):(s=d.createReadableStreamHook(e),i?(this.rpcTargets||(this.rpcTargets=new Map),this.rpcTargets.set(e,s),s.dup()):s)}else return d.createReadableStreamHook(e)}deepCopy(e,r,i,s,n,a){switch(R(e)){case"unsupported":return e;case"primitive":case"bigint":case"date":case"bytes":case"blob":case"url":case"regexp":case"error":case"undefined":return e;case"array":{let o=e,l=o.length,c=new Array(l);for(let p=0;p<l;p++)c[p]=this.deepCopy(o[p],o,p,c,n,a);return c}case"set":{let o=e,l=[...o];for(let h of l){let u=R(h);if(u==="rpc-promise"||u==="rpc-thenable")throw new TypeError("Cannot pass a promise as an element of a Set. Await the value before adding it to the Set.")}let c=new Set,p=0;for(let h of l){let u=this.deepCopy(h,o,p++,c,n,a);c.add(u)}return c}case"map":{let o=e,l=[...o];for(let[p]of l){let h=R(p);if(h==="rpc-promise"||h==="rpc-thenable")throw new TypeError("Cannot pass a promise as a key of a Map. Await the value before using it as a key.")}let c=new Map;for(let[p,h]of l){let u=this.deepCopy(p,o,-1,c,n,a);c.set(u,this.deepCopy(h,o,le(u),c,n,a))}return c}case"object":{let o={},l=e;for(let c in l)o[c]=this.deepCopy(l[c],l,c,o,n,a);return o}case"stub":case"rpc-promise":{let o=e,l;if(n?l=Ue(o):l=Be(o),o instanceof f){let c=new f(l,[]);return this.promises.push({parent:s,property:i,promise:c}),c}else return this.hooks.push(l),new k(l)}case"function":case"rpc-target":{let o=e,l;return a?l=a.getHookForRpcTarget(o,r,n):l=U.create(o,r),this.hooks.push(l),new k(l)}case"rpc-thenable":{let o=e,l;return a?l=new f(a.getHookForRpcTarget(o,r,n),[]):l=new f(U.create(o,r),[]),this.promises.push({parent:s,property:i,promise:l}),l}case"writable":{let o=e,l;return a?l=a.getHookForWritableStream(o,r,n):l=d.createWritableStreamHook(o),this.hooks.push(l),o}case"readable":{let o=e,l;if(a){if(a.source==="owned")throw new Error("Can't copy a ReadableStream.");l=a.getHookForReadableStream(o,r,n)}else l=d.createReadableStreamHook(o);return this.hooks.push(l),o}case"headers":return new Headers(e);case"request":{let o=e;return o.body&&this.deepCopy(o.body,o,"body",o,n,a),new Request(o)}case"response":{let o=e;return o.body&&this.deepCopy(o.body,o,"body",o,n,a),new Response(o.body,o)}default:throw new Error("unreachable")}}ensureDeepCopied(){if(this.source!=="owned"){let e=this.source==="params";this.hooks=[],this.promises=[];try{this.value=this.deepCopy(this.value,void 0,"value",this,e,this)}catch(r){throw e&&(this.hooks.forEach(i=>i.dispose()),this.promises.forEach(i=>i.promise[Symbol.dispose]())),this.hooks=void 0,this.promises=void 0,r}if(this.source="owned",this.rpcTargets&&this.rpcTargets.size>0)throw new Error("Not all rpcTargets were accounted for in deep-copy?");this.rpcTargets=void 0}}deliverTo(e,r,i){if(this.ensureDeepCopied(),this.value instanceof f)b.deliverRpcPromiseTo(this.value,e,r,i);else{e instanceof Map?e.set(typeof r=="object"?r.mapKey:r,this.value):e[r]=this.value;for(let s of this.promises)b.deliverRpcPromiseTo(s.promise,s.parent,s.property,i)}}static deliverRpcPromiseTo(e,r,i,s){let n=X(e);if(!n)throw new Error("property promises should have been resolved earlier");let a=n.pull();a instanceof b?a.deliverTo(r,i,s):s.push(a.then(o=>{let l=[];if(o.deliverTo(r,i,l),l.length>0)return Promise.all(l)}))}async deliverCall(e,r){try{let i=[];this.deliverTo(this,"value",i),i.length>0&&await Promise.all(i);let s=Function.prototype.apply.call(e,r,this.value);return s instanceof f?b.fromAppReturn(s):b.fromAppReturn(await s)}finally{this.dispose()}}async deliverStreamWrite(e){try{let r=[];this.deliverTo(this,"value",r),r.length>0&&await Promise.all(r);let i=this.value[0];return(this.hooks.length>0||this.promises.length>0)&&i instanceof Object?(Symbol.dispose in i||Object.defineProperty(i,Symbol.dispose,{value:()=>this.dispose(),writable:!0,enumerable:!1,configurable:!0}),await e.write(i),b.fromAppReturn(void 0)):(await e.write(i),this.dispose(),b.fromAppReturn(void 0))}catch(r){throw this.dispose(),r}}async deliverResolve(){try{let e=[];this.deliverTo(this,"value",e),e.length>0&&await Promise.all(e);let r=this.value;return r instanceof Object&&(Symbol.dispose in r||Object.defineProperty(r,Symbol.dispose,{value:()=>this.dispose(),writable:!0,enumerable:!1,configurable:!0})),r}catch(e){throw this.dispose(),e}}dispose(){if(this.source==="owned")this.hooks.forEach(e=>e.dispose()),this.promises.forEach(e=>e.promise[Symbol.dispose]());else if(this.source==="return"&&(this.disposeImpl(this.value,void 0),this.rpcTargets&&this.rpcTargets.size>0))throw new Error("Not all rpcTargets were accounted for in disposeImpl()?");this.source="owned",this.hooks=[],this.promises=[]}disposeImpl(e,r){switch(R(e)){case"unsupported":case"primitive":case"bigint":case"bytes":case"blob":case"date":case"url":case"regexp":case"error":case"undefined":return;case"array":{let i=e,s=i.length;for(let n=0;n<s;n++)this.disposeImpl(i[n],i);return}case"set":{let i=e;for(let s of i)this.disposeImpl(s,i);return}case"map":{let i=e;for(let[s,n]of i)this.disposeImpl(s,i),this.disposeImpl(n,i);return}case"object":{let i=e;for(let s in i)this.disposeImpl(i[s],i);return}case"stub":case"rpc-promise":{let i=X(e);i&&i.dispose();return}case"function":case"rpc-target":{let i=e,s=this.rpcTargets?.get(i);s?(s.dispose(),this.rpcTargets.delete(i)):he(i);return}case"rpc-thenable":return;case"headers":return;case"request":{let i=e;i.body&&this.disposeImpl(i.body,i);return}case"response":{let i=e;i.body&&this.disposeImpl(i.body,i);return}case"writable":{let i=e,s=this.rpcTargets?.get(i);s?this.rpcTargets.delete(i):s=d.createWritableStreamHook(i),s.dispose();return}case"readable":{let i=e,s=this.rpcTargets?.get(i);s?this.rpcTargets.delete(i):s=d.createReadableStreamHook(i),s.dispose();return}default:return}}ignoreUnhandledRejections(){this.hooks?(this.hooks.forEach(e=>{e.ignoreUnhandledRejections()}),this.promises.forEach(e=>se(e.promise).ignoreUnhandledRejections())):this.ignoreUnhandledRejectionsImpl(this.value)}ignoreUnhandledRejectionsImpl(e){switch(R(e)){case"unsupported":case"primitive":case"bigint":case"bytes":case"blob":case"date":case"error":case"undefined":case"function":case"rpc-target":case"writable":case"readable":case"url":case"regexp":case"headers":case"request":case"response":return;case"array":{let r=e,i=r.length;for(let s=0;s<i;s++)this.ignoreUnhandledRejectionsImpl(r[s]);return}case"set":{let r=e;for(let i of r)this.ignoreUnhandledRejectionsImpl(i);return}case"map":{let r=e;for(let[i,s]of r)this.ignoreUnhandledRejectionsImpl(i),this.ignoreUnhandledRejectionsImpl(s);return}case"object":{let r=e;for(let i in r)this.ignoreUnhandledRejectionsImpl(r[i]);return}case"stub":case"rpc-promise":se(e).ignoreUnhandledRejections();return;case"rpc-thenable":e.then(r=>{},r=>{});return;default:return}}};function V(t,e,r,i){for(let s=0;s<r.length;s++){e=t;let n=r[s];if(n in Object.prototype){t=void 0;continue}switch(R(t)){case"object":case"function":Object.hasOwn(t,n)?t=t[n]:t=void 0;break;case"array":Number.isInteger(n)&&n>=0?t=t[n]:t=void 0;break;case"rpc-target":case"rpc-thenable":if(Object.hasOwn(t,n))throw new TypeError(`Attempted to access property '${n}', which is an instance property of the RpcTarget. To avoid leaking private internals, instance properties cannot be accessed over RPC. If you want to make this property available over RPC, define it as a method or getter on the class, instead of an instance property.`);t=t[n],i=null;break;case"stub":case"rpc-promise":{let{hook:a,pathIfPromise:o}=D(t);return{hook:a,remainingPath:o?o.concat(r.slice(s)):r.slice(s)}}case"writable":t=void 0;break;case"readable":t=void 0;break;case"primitive":case"bigint":case"bytes":case"blob":case"date":case"set":case"map":case"error":case"url":case"regexp":case"headers":case"request":case"response":t=void 0;break;case"undefined":t=t[n];break;case"unsupported":if(s===0)throw new TypeError("RPC stub points at a non-serializable type.");{let a=r.slice(0,s).join("."),o=r.slice(0,s).join(".");throw new TypeError(`'${a}' is not a serializable type, so property ${o} cannot be accessed.`)}default:throw new TypeError("unreachable")}}if(t instanceof f){let{hook:s,pathIfPromise:n}=D(t);return{hook:s,remainingPath:n||[]}}return{value:t,parent:e,owner:i}}var ce=class extends E{call(t,e){let r;try{let{value:s,owner:n}=this.getValue();r=V(s,void 0,t,n)}catch(s){return e.dispose(),new y(s)}if(r.hook)return r.hook.call(r.remainingPath,e);if(typeof r.value!="function")return e.dispose(),new y(new TypeError(`'${t.join(".")}' is not a function.`));let i=e.deliverCall(r.value,r.parent);return new M(i.then(s=>new w(s)))}map(t,e,r){try{let i;try{let{value:s,owner:n}=this.getValue();i=V(s,void 0,t,n)}catch(s){for(let n of e)n.dispose();throw s}return i.hook?i.hook.map(i.remainingPath,e,r):z.applyMap(i.value,i.parent,i.owner,e,r)}catch(i){return new y(i)}}get(t){try{let{value:e,owner:r}=this.getValue();if(t.length===0&&r===null){if(e instanceof Object&&"then"in e)return this.dup();throw new Error("Can't dup an RpcTarget stub as a promise.")}let i=V(e,void 0,t,r);return i.hook?i.hook.get(i.remainingPath):new w(m.deepCopyFrom(i.value,i.parent,i.owner))}catch(e){return new y(e)}}},w=class pe extends ce{constructor(e){super(),this.payload=e}payload;getPayload(){if(this.payload)return this.payload;throw new Error("Attempted to use an RPC StubHook after it was disposed.")}getValue(){let e=this.getPayload();return{value:e.value,owner:e}}dup(){let e=this.getPayload();return new pe(m.deepCopyFrom(e.value,void 0,e))}pull(){return this.getPayload()}ignoreUnhandledRejections(){this.payload&&this.payload.ignoreUnhandledRejections()}dispose(){this.payload&&(this.payload.dispose(),this.payload=void 0)}onBroken(e){this.payload&&this.payload.value instanceof k&&this.payload.value.onRpcBroken(e)}};function he(t){if(Symbol.dispose in t)try{t[Symbol.dispose]()}catch(e){Promise.reject(e)}}var U=class K extends ce{static create(e,r){return typeof e!="function"&&(r=void 0),new K(e,r)}constructor(e,r,i){super(),this.target=e,this.parent=r,i?i.refcount&&(this.refcount=i.refcount,++this.refcount.count):Symbol.dispose in e&&(this.refcount={count:1})}target;parent;refcount;getTarget(){if(this.target)return this.target;throw new Error("Attempted to use an RPC StubHook after it was disposed.")}getValue(){return{value:this.getTarget(),owner:null}}dup(){return new K(this.getTarget(),this.parent,this)}pull(){let e=this.getTarget();return"then"in e?Promise.resolve(e).then(r=>m.fromAppReturn(r)):Promise.reject(new Error("Tried to resolve a non-promise stub."))}ignoreUnhandledRejections(){}dispose(){this.target&&(this.refcount&&--this.refcount.count==0&&he(this.target),this.target=void 0)}onBroken(e){let r=this.target;r&&"then"in r&&Promise.resolve(r).then(()=>{},e)}},M=class H extends E{promise;resolution;constructor(e){super(),this.promise=e.then(r=>(this.resolution=r,r))}call(e,r){return r.ensureDeepCopied(),new H(this.promise.then(i=>i.call(e,r),i=>{throw r.dispose(),i}))}stream(e,r){return r.ensureDeepCopied(),{promise:this.promise.then(i=>i.stream(e,r).promise,i=>{throw r.dispose(),i})}}map(e,r,i){return new H(this.promise.then(s=>s.map(e,r,i),s=>{for(let n of r)n.dispose();throw s}))}get(e){return new H(this.promise.then(r=>r.get(e)))}dup(){return this.resolution?this.resolution.dup():new H(this.promise.then(e=>e.dup()))}pull(){return this.resolution?this.resolution.pull():this.promise.then(e=>e.pull())}ignoreUnhandledRejections(){this.resolution?this.resolution.ignoreUnhandledRejections():this.promise.then(e=>{e.ignoreUnhandledRejections()},e=>{})}dispose(){this.promise.then(e=>e.dispose(),()=>{})}onBroken(e){this.resolution?this.resolution.onBroken(e):this.promise.then(r=>{r.onBroken(e)},e)}};var ee={maxBigIntDigits:16384,maxDepth:256,maxMessageSize:33554432},ue=new Uint8Array(new Uint16Array([1]).buffer)[0]===1,je=["ArrayBuffer","DataView","Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","BigInt64Array","BigUint64Array","Float32Array","Float64Array"];function Oe(t){return je.includes(t)}var fe={ArrayBuffer:void 0,DataView:void 0,Int8Array:void 0,Uint8Array:void 0,Uint8ClampedArray:void 0,Int16Array:2,Uint16Array:2,Int32Array:4,Uint32Array:4,BigInt64Array:8,BigUint64Array:8,Float32Array:4,Float64Array:8},ie={ArrayBuffer:ArrayBuffer.prototype,DataView:DataView.prototype,Int8Array:Int8Array.prototype,Uint8ClampedArray:Uint8ClampedArray.prototype,Int16Array:Int16Array.prototype,Uint16Array:Uint16Array.prototype,Int32Array:Int32Array.prototype,Uint32Array:Uint32Array.prototype,BigInt64Array:BigInt64Array.prototype,BigUint64Array:BigUint64Array.prototype,Float32Array:Float32Array.prototype,Float64Array:Float64Array.prototype},de=new Map;for(let t of Object.keys(ie))de.set(ie[t],t);function me(t,e){if(e!==2&&e!==4&&e!==8)throw new RangeError(`Unsupported element size: ${e}`);let r=new DataView(t.buffer,t.byteOffset,t.byteLength);for(let i=0;i<t.byteLength;i+=e)switch(e){case 2:r.setUint16(i,r.getUint16(i,!1),!0);break;case 4:r.setUint32(i,r.getUint32(i,!1),!0);break;case 8:r.setBigUint64(i,r.getBigUint64(i,!1),!0)}}var Le=class{exportStub(t){throw new Error("Cannot serialize RPC stubs without an RPC session.")}exportPromise(t){throw new Error("Cannot serialize RPC stubs without an RPC session.")}getImport(t){}unexport(t){}createPipe(t){throw new Error("Cannot create pipes without an RPC session.")}onSendError(t){}},He=new Le;async function De(t,e){let r=await new Response(t).blob();return r.type===e?r:r.slice(0,r.size,e)}var Me={__proto__:null,Error,EvalError,RangeError,ReferenceError,SyntaxError,TypeError,URIError,AggregateError},S=class ye{exporter;source;encodingLevel;constructor(e,r,i){this.exporter=e,this.source=r,this.encodingLevel=i}static devaluate(e,r,i=He,s,n="string"){let a=new ye(i,s,n);try{return a.devaluateImpl(e,r,0)}catch(o){if(a.exports)try{i.unexport(a.exports)}catch{}throw o}}exports;devaluateImpl(e,r,i){if(i>=256)throw new Error("Serialization exceeded maximum allowed depth. (Does the message contain cycles?)");switch(R(e)){case"unsupported":{let s;try{s=`Cannot serialize value: ${e}`}catch{s="Cannot serialize value: (couldn't stringify value)"}throw new TypeError(s)}case"primitive":return typeof e=="number"&&!isFinite(e)?this.encodingLevel==="structuredClonable"?e:e===1/0?["inf"]:e===-1/0?["-inf"]:["nan"]:e;case"object":{let s=e,n={};for(let a in s)n[a]=this.devaluateImpl(s[a],s,i+1);return n}case"array":{let s=e,n=s.length,a=new Array(n);for(let o=0;o<n;o++)a[o]=this.devaluateImpl(s[o],s,i+1);return[a]}case"set":{let s=e,n=[...s],a=[];for(let o of n)switch(R(o)){case"blob":throw new TypeError("Cannot serialize a Blob as an element of a Set.");case"rpc-promise":case"rpc-thenable":throw new TypeError("Cannot serialize a promise as an element of a Set. Await the value before adding it to the Set.")}for(let o of n)a.push(this.devaluateImpl(o,s,i+1));return["set",a]}case"map":{let s=e,n=[...s],a=[];for(let[o]of n)switch(R(o)){case"blob":throw new TypeError("Cannot serialize a Blob as a key of a Map.");case"rpc-promise":case"rpc-thenable":throw new TypeError("Cannot serialize a promise as a key of a Map. Await the value before using it as a key.")}for(let[o,l]of n)a.push([this.devaluateImpl(o,s,i+1),this.devaluateImpl(l,s,i+1)]);return["map",a]}case"bigint":return this.encodingLevel==="structuredClonable"?e:["bigint",e.toString()];case"date":{if(this.encodingLevel==="structuredClonable")return e;let s=e.getTime();return["date",Number.isNaN(s)?null:s]}case"regexp":{if(this.encodingLevel==="structuredClonable")return e;let s=e;return s.flags?["regexp",s.source,s.flags]:["regexp",s.source]}case"bytes":{let s=de.get(Object.getPrototypeOf(e)),n;if(s==="ArrayBuffer")n=new Uint8Array(e);else if(s===void 0)n=e;else{let o=e;n=new Uint8Array(o.buffer,o.byteOffset,o.byteLength);let l=fe[s];!ue&&l&&(n=n.slice(),me(n,l))}if(this.encodingLevel==="structuredClonable"||this.encodingLevel==="jsonCompatibleWithBytes")return n.byteLength!==n.buffer.byteLength&&(n=new Uint8Array(n)),s===void 0?["bytes",n]:["bytes",n,s];let a;if(n.toBase64)a=n.toBase64({omitPadding:!0});else if(typeof Buffer<"u")a=(n instanceof Buffer?n:Buffer.from(n.buffer,n.byteOffset,n.byteLength)).toString("base64");else{let o="";for(let l=0;l<n.length;l++)o+=String.fromCharCode(n[l]);a=btoa(o)}return a=a.replace(/=+$/,""),s===void 0?["bytes",a]:["bytes",a,s]}case"url":return["url",e.href];case"headers":return["headers",[...e]];case"request":{let s=e,n={};s.method!=="GET"&&(n.method=s.method);let a=[...s.headers];if(a.length>0&&(n.headers=a),s.body)n.body=this.devaluateImpl(s.body,s,i+1),n.duplex=s.duplex||"half";else if(s.body===void 0&&!["GET","HEAD","OPTIONS","TRACE","DELETE"].includes(s.method)){let l=s.arrayBuffer(),c=new ReadableStream({async start(h){try{h.enqueue(new Uint8Array(await l)),h.close()}catch(u){h.error(u)}}}),p=d.createReadableStreamHook(c);n.body=["readable",this.exporter.createPipe(c,p)],n.duplex=s.duplex||"half"}s.cache&&s.cache!=="default"&&(n.cache=s.cache),s.redirect!=="follow"&&(n.redirect=s.redirect),s.integrity&&(n.integrity=s.integrity),s.mode&&s.mode!=="cors"&&(n.mode=s.mode),s.credentials&&s.credentials!=="same-origin"&&(n.credentials=s.credentials),s.referrer&&s.referrer!=="about:client"&&(n.referrer=s.referrer),s.referrerPolicy&&(n.referrerPolicy=s.referrerPolicy),s.keepalive&&(n.keepalive=s.keepalive);let o=s;return o.cf&&(n.cf=o.cf),o.encodeResponseBody&&o.encodeResponseBody!=="automatic"&&(n.encodeResponseBody=o.encodeResponseBody),["request",s.url,n]}case"response":{let s=e,n=this.devaluateImpl(s.body,s,i+1),a={};s.status!==200&&(a.status=s.status),s.statusText&&(a.statusText=s.statusText);let o=[...s.headers];o.length>0&&(a.headers=o);let l=s;if(l.cf&&(a.cf=l.cf),l.encodeBody&&l.encodeBody!=="automatic"&&(a.encodeBody=l.encodeBody),l.webSocket)throw new TypeError("Can't serialize a Response containing a webSocket.");return["response",n,a]}case"blob":{let s=e,n=s.stream(),a=d.createReadableStreamHook(n),o=this.exporter.createPipe(n,a);return["blob",s.type,["readable",o]]}case"error":{let s=e,n=this.exporter.onSendError(s);n&&(s=n);let a=s,o,l=(p,h)=>{let u=this.exports?.length??0;try{let T=this.devaluateImpl(h,s,i+1);o||(o={}),o[p]=T}catch{if(this.exports&&this.exports.length>u){let P=this.exports.splice(u);try{this.exporter.unexport(P)}catch{}}}};for(let p of Object.keys(s))p==="name"||p==="message"||p==="stack"||l(p,a[p]);"cause"in s&&l("cause",a.cause),s instanceof AggregateError&&l("errors",s.errors);let c=["error",s.name,s.message];return o?(c.push(n&&n.stack?n.stack:null),c.push(o)):n&&n.stack&&c.push(n.stack),c}case"undefined":return this.encodingLevel==="structuredClonable"?void 0:["undefined"];case"stub":case"rpc-promise":{if(!this.source)throw new Error("Can't serialize RPC stubs in this context.");let{hook:s,pathIfPromise:n}=D(e),a=this.exporter.getImport(s);return a!==void 0?n?n.length>0?["pipeline",a,n]:["pipeline",a]:["import",a]:(n?s=s.get(n):s=s.dup(),this.devaluateHook(n?"promise":"export",s))}case"function":case"rpc-target":{if(!this.source)throw new Error("Can't serialize RPC stubs in this context.");let s=this.source.getHookForRpcTarget(e,r);return this.devaluateHook("export",s)}case"rpc-thenable":{if(!this.source)throw new Error("Can't serialize RPC stubs in this context.");let s=this.source.getHookForRpcTarget(e,r);return this.devaluateHook("promise",s)}case"writable":{if(!this.source)throw new Error("Can't serialize WritableStream in this context.");let s=this.source.getHookForWritableStream(e,r);return this.devaluateHook("writable",s)}case"readable":{if(!this.source)throw new Error("Can't serialize ReadableStream in this context.");let s=e,n=this.source.getHookForReadableStream(s,r);return["readable",this.exporter.createPipe(s,n)]}default:throw new Error("unreachable")}}devaluateHook(e,r){this.exports||(this.exports=[]);let i=e==="promise"?this.exporter.exportPromise(r):this.exporter.exportStub(r);return this.exports.push(i),[e,i]}};var We=class{importStub(t){throw new Error("Cannot deserialize RPC stubs without an RPC session.")}importPromise(t){throw new Error("Cannot deserialize RPC stubs without an RPC session.")}getExport(t){}getPipeReadable(t){throw new Error("Cannot retrieve pipe readable without an RPC session.")}getLimits(){return ee}},lt=new We;function Fe(t,e){let r=new Response(e).arrayBuffer().then(i=>{let s=new Uint8Array(i),n=new Request(t,{body:s});return new w(m.fromAppReturn(n))});return new f(new M(r),[])}function Ne(t,e){let r=De(t,e).then(i=>new w(m.fromAppReturn(i)));return new f(new M(r),[])}var A=class we{importer;encodingLevel;limits;constructor(e,r="string"){this.importer=e,this.encodingLevel=r,this.limits=e.getLimits()}hooks=[];promises=[];evaluate(e){return this.evaluateWithDepth(e,0)}evaluateWithDepth(e,r){let i=m.forEvaluate(this.hooks,this.promises);try{return i.value=this.evaluateImpl(e,i,"value",r),i}catch(s){throw i.dispose(),s}}evaluateCopy(e){return this.evaluate(structuredClone(e))}evaluateImpl(e,r,i,s){let n=this.limits.maxDepth;if(s>=n)throw new TypeError(`Deserialization exceeded maximum allowed message depth of ${n}.`);if(this.encodingLevel==="structuredClonable"&&(e instanceof Date||e instanceof RegExp||typeof e=="bigint"))return e;if(e instanceof Array){if(e.length==1&&e[0]instanceof Array){let a=e[0];for(let o=0;o<a.length;o++)a[o]=this.evaluateImpl(a[o],a,o,s+1);return a}else switch(e[0]){case"bigint":if(typeof e[1]=="string"){let a=e[1],o=this.limits.maxBigIntDigits;if(a.length>o)throw new TypeError(`Deserialized bigint exceeds maximum length of ${o} digits.`);return BigInt(a)}break;case"date":if(e[1]===null)return new Date(NaN);if(typeof e[1]=="number")return new Date(e[1]);break;case"regexp":if(typeof e[1]=="string"&&(e.length===2||e.length===3&&typeof e[2]=="string"))return new RegExp(e[1],e[2]);break;case"set":if(e.length===2&&e[1]instanceof Array){let a=e[1],o=new Set;for(let l=0;l<a.length;l++){let c=this.evaluateImpl(a[l],o,l,s+1);if(c instanceof f)throw new TypeError("Cannot deserialize a promise as an element of a Set.");o.add(c)}return o}break;case"map":if(e.length===2&&e[1]instanceof Array){let a=e[1],o=new Map;for(let l=0;l<a.length;l++){let c=a[l];if(!(c instanceof Array)||c.length!==2)throw new TypeError("Map entries must be serialized as key/value pairs.");let p=this.evaluateImpl(c[0],o,l,s+1);if(p instanceof f)throw new TypeError("Cannot deserialize a promise as a key of a Map.");o.set(p,this.evaluateImpl(c[1],o,le(p),s+1))}return o}break;case"bytes":{let a;if(e[1]instanceof Uint8Array)a=e[1];else if(typeof e[1]=="string")if(typeof Buffer<"u")a=Buffer.from(e[1],"base64");else if(Uint8Array.fromBase64)a=Uint8Array.fromBase64(e[1]);else{let p=atob(e[1]),h=p.length;a=new Uint8Array(h);for(let u=0;u<h;u++)a[u]=p.charCodeAt(u)}else break;if(e.length===2)return a;if(typeof e[2]!="string")throw new TypeError(`Unknown bytes type marker type: ${typeof e[2]}`);if(!Oe(e[2])){let p=e[2].slice(0,64);throw new TypeError(`Unknown bytes type marker: ${p}`)}let o=e[2],l=fe[o];if(l!==void 0&&a.byteLength%l!==0)throw new TypeError(`Invalid byte length ${a.byteLength} for ${o}; expected a multiple of ${l}`);let c=a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);switch(!ue&&l!==void 0&&me(new Uint8Array(c),l),o){case"ArrayBuffer":return c;case"DataView":return new DataView(c);case"Int8Array":return new Int8Array(c);case"Uint8Array":return new Uint8Array(c);case"Uint8ClampedArray":return new Uint8ClampedArray(c);case"Int16Array":return new Int16Array(c);case"Uint16Array":return new Uint16Array(c);case"Int32Array":return new Int32Array(c);case"Uint32Array":return new Uint32Array(c);case"BigInt64Array":return new BigInt64Array(c);case"BigUint64Array":return new BigUint64Array(c);case"Float32Array":return new Float32Array(c);case"Float64Array":return new Float64Array(c)}}case"error":if(e.length>=3&&typeof e[1]=="string"&&typeof e[2]=="string"){let a=Me[e[1]]||Error,o=a===AggregateError?new a([],e[2]):new a(e[2]);if(typeof e[3]=="string"&&(o.stack=e[3]),e.length>=5){let l=e[4];if(!l||typeof l!="object"||Array.isArray(l))break;let c=o,p=l;for(let h of Object.keys(p))if(!(h==="name"||h==="message"||h==="stack")){if(h in Object.prototype||h==="toJSON"){this.evaluateImpl(p[h],o,h,s+1);continue}c[h]=this.evaluateImpl(p[h],o,h,s+1)}}return o}break;case"undefined":if(e.length===1)return;break;case"inf":return 1/0;case"-inf":return-1/0;case"nan":return NaN;case"url":if(e.length===2&&typeof e[1]=="string")return new URL(e[1]);break;case"headers":if(e.length===2&&e[1]instanceof Array)return new Headers(e[1]);break;case"request":{if(e.length!==3||typeof e[1]!="string")break;let a=e[1],o=e[2];if(typeof o!="object"||o===null)break;if(o.body&&(o.body=this.evaluateImpl(o.body,o,"body",s+1),!(o.body===null||typeof o.body=="string"||o.body instanceof Uint8Array||o.body instanceof ReadableStream)))throw new TypeError("Request body must be of type ReadableStream.");if(o.signal&&(o.signal=this.evaluateImpl(o.signal,o,"signal",s+1),!(o.signal instanceof AbortSignal)))throw new TypeError("Request siganl must be of type AbortSignal.");if(o.headers&&!(o.headers instanceof Array))throw new TypeError("Request headers must be serialized as an array of pairs.");let l=new Request(a,o);if(o.body instanceof ReadableStream&&l.body===void 0){let c=Fe(l,o.body);return this.promises.push({promise:c,parent:r,property:i}),c}else return l}case"response":{if(e.length!==3)break;let a=this.evaluateImpl(e[1],r,i,s+1);if(!(a===null||typeof a=="string"||a instanceof Uint8Array||a instanceof ReadableStream))throw new TypeError("Response body must be of type ReadableStream.");let o=e[2];if(typeof o!="object"||o===null)break;if(o.webSocket)throw new TypeError("Can't deserialize a Response containing a webSocket.");if(o.headers&&!(o.headers instanceof Array))throw new TypeError("Request headers must be serialized as an array of pairs.");return new Response(a,o)}case"blob":{if(e.length!==3||typeof e[1]!="string")break;let a=e[1],o=this.evaluateImpl(e[2],r,i,s+1);if(!(o instanceof ReadableStream))throw new TypeError("Blob content must be serialized as a ReadableStream.");let l=Ne(o,a);return this.promises.push({promise:l,parent:r,property:i}),l}case"import":case"pipeline":{if(e.length<2||e.length>4||typeof e[1]!="number")break;let a=this.importer.getExport(e[1]);if(!a)throw new Error(`no such entry on exports table: ${e[1]}`);let o=e[0]=="pipeline",l=h=>{if(o){let u=new f(h,[]);return this.promises.push({promise:u,parent:r,property:i}),u}else return this.hooks.push(h),new k(h)};if(e.length==2)return l(o?a.get([]):a.dup());let c=e[2];if(!(c instanceof Array)||!c.every(h=>typeof h=="string"||typeof h=="number"))break;if(e.length==3)return l(a.get(c));let p=e[3];if(!(p instanceof Array))break;return p=new we(this.importer).evaluateWithDepth([p],s),l(a.call(c,p))}case"remap":{if(e.length!==5||typeof e[1]!="number"||!(e[2]instanceof Array)||!(e[3]instanceof Array)||!(e[4]instanceof Array))break;let a=this.importer.getExport(e[1]);if(!a)throw new Error(`no such entry on exports table: ${e[1]}`);let o=e[2];if(!o.every(u=>typeof u=="string"||typeof u=="number"))break;let l=e[3].map(u=>{if(!(u instanceof Array)||u.length!==2||u[0]!=="import"&&u[0]!=="export"||typeof u[1]!="number")throw new TypeError(`unknown map capture: ${JSON.stringify(u)}`);if(u[0]==="export")return this.importer.importStub(u[1]);{let T=this.importer.getExport(u[1]);if(!T)throw new Error(`no such entry on exports table: ${u[1]}`);return T.dup()}}),c=e[4],p=a.map(o,l,c),h=new f(p,[]);return this.promises.push({promise:h,parent:r,property:i}),h}case"export":case"promise":if(typeof e[1]=="number")if(e[0]=="promise"){let a=this.importer.importPromise(e[1]),o=new f(a,[]);return this.promises.push({parent:r,property:i,promise:o}),o}else{let a=this.importer.importStub(e[1]);return this.hooks.push(a),new k(a)}break;case"writable":if(typeof e[1]=="number"){let a=this.importer.importStub(e[1]),o=d.createWritableStreamFromHook(a);return this.hooks.push(a),o}break;case"readable":if(typeof e[1]=="number"){let a=this.importer.getPipeReadable(e[1]),o=d.createReadableStreamHook(a);return this.hooks.push(o),a}}throw new TypeError(`unknown special value: ${JSON.stringify(e)}`)}else if(e instanceof Object){let a=e;for(let o in a)o in Object.prototype||o==="toJSON"?(this.evaluateImpl(a[o],a,o,s+1),delete a[o]):a[o]=this.evaluateImpl(a[o],a,o,s+1);return a}else return e}};var W=16,j=8,Y=16,ze=64;function v(t){return 2+t.length*3}function N(t,e,r=0){if(r>=ze)return j;switch(typeof t){case"string":return v(t);case"number":return 16;case"bigint":return 16;case"boolean":return 8;case"undefined":return 16;case"object":{if(t===null)return 8;if(ArrayBuffer.isView(t)||t instanceof ArrayBuffer)return Y+t.byteLength;if(typeof Blob<"u"&&t instanceof Blob)return Y+t.size;if(t instanceof Date)return 16;if(t instanceof RegExp)return W+v(t.source)+v(t.flags);if(e??=new WeakSet,e.has(t))return j;if(e.add(t),t instanceof Array){let s=W;for(let n of t)s+=j+N(n,e,r+1);return s}if(t instanceof Error){let s=W+v(t.name)+v(t.message)+v(t.stack??"");for(let n of Object.keys(t))s+=j+v(n)+N(t[n],e,r+1);return s}let i=W;for(let s of Object.keys(t))i+=j+v(s)+N(t[s],e,r+1);return i}default:return 16}}var x=class{session;importId;pulling;constructor(t,e,r){this.session=t,this.importId=e,this.pulling=r}localRefcount=0;remoteRefcount=1;activePull;resolution;onBrokenRegistrations;resolve(t){if(this.localRefcount==0){t.dispose();return}if(this.resolution=t,this.sendRelease(),this.onBrokenRegistrations){for(let e of this.onBrokenRegistrations){let r=this.session.onBrokenCallbacks[e],i=this.session.onBrokenCallbacks.length;t.onBroken(r),this.session.onBrokenCallbacks[i]===r?delete this.session.onBrokenCallbacks[i]:delete this.session.onBrokenCallbacks[e]}this.onBrokenRegistrations=void 0}this.activePull&&(this.activePull.resolve(),this.activePull=void 0)}async awaitResolution(){return this.activePull||(this.pulling||this.session.sendPull(this.importId),this.activePull=Promise.withResolvers()),await this.activePull.promise,this.resolution.pull()}dispose(){this.resolution?this.resolution.dispose():(this.abort(new Error("RPC was canceled because the RpcPromise was disposed.")),this.sendRelease())}abort(t){this.resolution||(this.resolution=new y(t),this.activePull&&(this.activePull.reject(t),this.activePull=void 0),this.onBrokenRegistrations=void 0)}onBroken(t){if(this.resolution)this.resolution.onBroken(t);else{let e=this.session.onBrokenCallbacks.length;this.session.onBrokenCallbacks.push(t),this.onBrokenRegistrations||(this.onBrokenRegistrations=[]),this.onBrokenRegistrations.push(e)}}sendRelease(){this.remoteRefcount>0&&(this.session.sendRelease(this.importId,this.remoteRefcount),this.remoteRefcount=0)}},I=class be extends E{isPromise;entry;constructor(e,r){super(),this.isPromise=e,++r.localRefcount,this.entry=r}collectPath(e){return this}getEntry(){if(this.entry)return this.entry;throw new Error("This RpcImportHook was already disposed.")}getEntryTakingOwnership(e){try{return this.getEntry()}catch(r){throw e(),r}}call(e,r){let i=this.getEntryTakingOwnership(()=>r.dispose());return i.resolution?i.resolution.call(e,r):i.session.sendCall(i.importId,e,r)}stream(e,r){let i=this.getEntryTakingOwnership(()=>r.dispose());return i.resolution?i.resolution.stream(e,r):i.session.sendStream(i.importId,e,r)}map(e,r,i){let s=this.getEntryTakingOwnership(()=>{for(let n of r)n.dispose()});return s.resolution?s.resolution.map(e,r,i):s.session.sendMap(s.importId,e,r,i)}get(e){let r=this.getEntry();return r.resolution?r.resolution.get(e):r.session.sendCall(r.importId,e)}dup(){return new be(!1,this.getEntry())}pull(){let e=this.getEntry();if(!this.isPromise)throw new Error("Can't pull this hook because it's not a promise hook.");return e.resolution?e.resolution.pull():e.awaitResolution()}ignoreUnhandledRejections(){}dispose(){let e=this.entry;this.entry=void 0,e&&--e.localRefcount===0&&e.dispose()}onBroken(e){this.entry&&this.entry.onBroken(e)}},$e=class extends I{session;constructor(t){super(!1,t),this.session=t.session}dispose(){if(this.session){let t=this.session;this.session=void 0,t.shutdown()}}},_e=class{transport;options;exports=[];reverseExports=new Map;imports=[];abortReason;cancelReadLoop;nextExportId=-1;onBatchDone;pullCount=0;onBrokenCallbacks=[];encodingLevel;limits;constructor(t,e,r){this.transport=t,this.options=r;let i="string";if("encodingLevel"in t){let s=t.encodingLevel;if(s!==void 0){if(s!=="string"&&s!=="jsonCompatible"&&s!=="jsonCompatibleWithBytes"&&s!=="structuredClonable")throw new TypeError(`Unknown transport encodingLevel: ${String(s)}`);i=s}}this.encodingLevel=i,this.limits={...ee,...r.limits},this.exports.push({hook:e,refcount:1}),this.imports.push(new x(this,0,!1)),this.readLoop().catch(s=>this.abort(s))}getMainImport(){return new $e(this.imports[0])}shutdown(){this.abort(new Error("RPC session was shut down by disposing the main stub"),!1)}exportStub(t){if(this.abortReason)throw this.abortReason;let e=this.reverseExports.get(t);if(e!==void 0)return++this.exports[e].refcount,e;{let r=this.nextExportId--;return this.exports[r]={hook:t,refcount:1},this.reverseExports.set(t,r),r}}exportPromise(t){if(this.abortReason)throw this.abortReason;let e=this.nextExportId--;return this.exports[e]={hook:t,refcount:1},this.reverseExports.set(t,e),this.ensureResolvingExport(e),e}unexport(t){for(let e of t)this.releaseExport(e,1)}releaseExport(t,e){let r=this.exports[t];if(!r)throw new Error(`no such export ID: ${t}`);if(r.refcount<e)throw new Error(`refcount would go negative: ${r.refcount} < ${e}`);r.refcount-=e,r.refcount===0&&(delete this.exports[t],this.reverseExports.delete(r.hook),r.hook.dispose())}onSendError(t){if(this.options.onSendError)return this.options.onSendError(t)}ensureResolvingExport(t){let e=this.exports[t];if(!e)throw new Error(`no such export ID: ${t}`);if(!e.pull){let r=async()=>{let s=e.hook;for(;;){let n=await s.pull();if(n.value instanceof k){let{hook:a,pathIfPromise:o}=D(n.value);if(o&&o.length==0&&this.getImport(s)===void 0){s=a;continue}}return n}},i=e.autoRelease;++this.pullCount,e.pull=r().then(s=>{if(this.exports[t]!==e)return;let n=S.devaluate(s.value,void 0,this,s,this.encodingLevel);this.send(["resolve",t,n]),i&&this.releaseExport(t,1)},s=>{this.exports[t]===e&&(this.send(["reject",t,S.devaluate(s,void 0,this,void 0,this.encodingLevel)]),i&&this.releaseExport(t,1))}).catch(s=>{try{this.send(["reject",t,S.devaluate(s,void 0,this,void 0,this.encodingLevel)]),i&&this.releaseExport(t,1)}catch(n){this.abort(n)}}).finally(()=>{--this.pullCount===0&&this.onBatchDone&&this.onBatchDone.resolve()})}}getImport(t){if(t instanceof I&&t.entry&&t.entry.session===this&&!t.entry.resolution)return t.entry.importId}importStub(t){if(this.abortReason)throw this.abortReason;let e=this.imports[t];return e||(e=new x(this,t,!1),this.imports[t]=e),new I(!1,e)}importPromise(t){if(this.abortReason)throw this.abortReason;if(this.imports[t])return new y(new Error("Bug in RPC system: The peer sent a promise reusing an existing export ID."));let e=new x(this,t,!0);return this.imports[t]=e,new I(!0,e)}getExport(t){return this.exports[t]?.hook}getPipeReadable(t){let e=this.exports[t];if(!e||!e.pipeReadable)throw new Error(`Export ${t} is not a pipe or its readable end was already consumed.`);let r=e.pipeReadable;return e.pipeReadable=void 0,r}getLimits(){return this.limits}createPipe(t,e){if(this.abortReason)throw this.abortReason;this.send(["pipe"]);let r=this.imports.length,i=new x(this,r,!1);this.imports.push(i);let s=new I(!1,i),n=d.createWritableStreamFromHook(s);return t.pipeTo(n).catch(()=>{}).finally(()=>e.dispose()),r}send(t){if(this.abortReason!==void 0)return 0;if(this.encodingLevel==="string"){let e;try{e=JSON.stringify(t)}catch(r){try{this.abort(r)}catch{}throw r}try{let r=this.transport.send(e);r!==void 0&&typeof r.catch=="function"&&r.catch(i=>this.abort(i,!1))}catch(r){queueMicrotask(()=>this.abort(r,!1))}return e.length}else try{let e=this.transport.send(t);if(typeof e=="number")return e;let r=e;r&&typeof r.then=="function"&&Promise.resolve(r).catch(i=>this.abort(i,!1));return}catch(e){queueMicrotask(()=>this.abort(e,!1));return}}sendCall(t,e,r){if(this.abortReason)throw r?.dispose(),this.abortReason;let i=["pipeline",t,e];if(r){let n;try{n=S.devaluate(r.value,void 0,this,r,this.encodingLevel)}catch(a){throw r.dispose(),a}i.push(n[0])}this.send(["push",i]),r?.dispose();let s=new x(this,this.imports.length,!1);return this.imports.push(s),new I(!0,s)}sendStream(t,e,r){if(this.abortReason)throw r.dispose(),this.abortReason;let i=["pipeline",t,e],s;try{s=S.devaluate(r.value,void 0,this,r,this.encodingLevel)}catch(c){throw r.dispose(),c}i.push(s[0]);let n=["stream",i],a=this.send(n);r.dispose(),a===void 0&&(a=N(n));let o=this.imports.length,l=new x(this,o,!0);return l.remoteRefcount=0,l.localRefcount=1,this.imports.push(l),{promise:l.awaitResolution().then(c=>{c.dispose(),delete this.imports[o]},c=>{throw delete this.imports[o],c}),size:a}}sendMap(t,e,r,i){if(this.abortReason){for(let a of r)a.dispose();throw this.abortReason}let s=["remap",t,e,r.map(a=>{let o=this.getImport(a);return o!==void 0?["import",o]:["export",this.exportStub(a)]}),i];this.send(["push",s]);let n=new x(this,this.imports.length,!1);return this.imports.push(n),new I(!0,n)}sendPull(t){if(this.abortReason)throw this.abortReason;this.send(["pull",t])}sendRelease(t,e){this.abortReason||(this.send(["release",t,e]),delete this.imports[t])}abort(t,e=!0){if(this.abortReason===void 0){if(this.cancelReadLoop?.(t),this.cancelReadLoop=void 0,e)try{let r=["abort",S.devaluate(t,void 0,this,void 0,this.encodingLevel)];if(this.encodingLevel==="string"){let i=this.transport.send(JSON.stringify(r));i!==void 0&&typeof i.catch=="function"&&i.catch(s=>{})}else{let i=this.transport.send(r);i&&typeof i.then=="function"&&Promise.resolve(i).catch(s=>{})}}catch{}if(t===void 0&&(t="undefined"),this.abortReason=t,this.onBatchDone&&this.onBatchDone.reject(t),this.transport.abort)try{this.transport.abort(t)}catch(r){Promise.resolve(r)}for(let r in this.onBrokenCallbacks)try{this.onBrokenCallbacks[r](t)}catch(i){Promise.resolve(i)}for(let r in this.imports)this.imports[r].abort(t);for(let r in this.exports)this.exports[r].hook.dispose()}}async readLoop(){for(;!this.abortReason;){let t=Promise.withResolvers();this.cancelReadLoop=t.reject;let e;try{e=await Promise.race([this.transport.receive(),t.promise])}finally{this.cancelReadLoop===t.reject&&(this.cancelReadLoop=void 0)}if(this.encodingLevel==="string"&&e.length>this.limits.maxMessageSize)throw new TypeError(`Incoming message exceeds maximum size of ${this.limits.maxMessageSize} UTF-16 code units.`);if(this.abortReason)break;let r=this.encodingLevel==="string"?JSON.parse(e):e;if(r instanceof Array)switch(r[0]){case"push":if(r.length>1){let i=new A(this,this.encodingLevel).evaluate(r[1]),s=new w(i);s.ignoreUnhandledRejections(),this.exports.push({hook:s,refcount:1});continue}break;case"stream":if(r.length>1){let i=new A(this,this.encodingLevel).evaluate(r[1]),s=new w(i);s.ignoreUnhandledRejections();let n=this.exports.length;this.exports.push({hook:s,refcount:1,autoRelease:!0}),this.ensureResolvingExport(n);continue}break;case"pipe":{let{readable:i,writable:s}=new TransformStream,n=d.createWritableStreamHook(s);this.exports.push({hook:n,refcount:1,pipeReadable:i});continue}case"pull":{let i=r[1];if(typeof i=="number"){this.ensureResolvingExport(i);continue}break}case"resolve":case"reject":{let i=r[1];if(typeof i=="number"&&r.length>2){let s=this.imports[i];if(s)if(r[0]=="resolve")s.resolve(new w(new A(this,this.encodingLevel).evaluate(r[2])));else{let n=new A(this,this.encodingLevel).evaluate(r[2]);n.dispose(),s.resolve(new y(n.value))}else r[0]=="resolve"&&new A(this,this.encodingLevel).evaluate(r[2]).dispose();continue}break}case"release":{let i=r[1],s=r[2];if(typeof i=="number"&&typeof s=="number"){this.releaseExport(i,s);continue}break}case"abort":{let i=new A(this,this.encodingLevel).evaluate(r[1]);i.dispose(),this.abort(i.value,!1);break}}throw new Error(`bad RPC message: ${JSON.stringify(r)}`)}}async drain(){if(this.abortReason)throw this.abortReason;if(this.pullCount>0){let{promise:t,resolve:e,reject:r}=Promise.withResolvers();this.onBatchDone={resolve:e,reject:r},await t}}getStats(){let t={imports:0,exports:0};for(let e in this.imports)++t.imports;for(let e in this.exports)++t.exports;return t}},qe=class{#e;#r;constructor(t,e,r={}){let i;e?i=new w(m.fromAppReturn(e)):i=new y(new Error("This connection has no main object.")),this.#e=new _e(t,i,r),this.#r=new k(this.#e.getMainImport())}getRemoteMain(){return this.#r}getStats(){return this.#e.getStats()}drain(){return this.#e.drain()}};function Ve(t,e,r){let i=new Ye(t);return new qe(i,e,r).getRemoteMain()}var Ye=class{encodingLevel="structuredClonable";constructor(t){this.#e=t,t.start(),t.addEventListener("message",e=>{this.#t||(e.data===null?this.#o(new Error("Peer closed MessagePort connection.")):this.#r?(this.#r(e.data),this.#r=void 0,this.#s=void 0):this.#i.push(e.data))}),t.addEventListener("messageerror",e=>{this.#o(new Error("MessagePort message error."))})}#e;#r;#s;#i=[];#t;send(t){if(this.#t)throw this.#t;this.#e.postMessage(t)}async receive(){if(this.#i.length>0)return this.#i.shift();if(this.#t)throw this.#t;return new Promise((t,e)=>{this.#r=t,this.#s=e})}abort(t){try{this.#e.postMessage(null)}catch{}this.#e.close(),this.#t||(this.#t=t)}#o(t){this.#t||(this.#t=t,this.#s&&(this.#s(t),this.#r=void 0,this.#s=void 0))}},B,Je=class{context;captureMap=new Map;instructions=[];constructor(t,e){B?this.context={parent:B,captures:[],subject:B.capture(t),path:e}:this.context={parent:void 0,captures:[],subject:t,path:e},B=this}unregister(){B=this.context.parent}makeInput(){return new L(this,0)}makeOutput(t){let e;try{e=S.devaluate(t.value,void 0,this,t)}finally{t.dispose()}return this.instructions.push(e),this.context.parent?(this.context.parent.instructions.push(["remap",this.context.subject,this.context.path,this.context.captures.map(r=>["import",r]),this.instructions]),new L(this.context.parent,this.context.parent.instructions.length)):this.context.subject.map(this.context.path,this.context.captures,this.instructions)}pushCall(t,e,r){let i=S.devaluate(r.value,void 0,this,r);i=i[0];let s=this.capture(t.dup());return this.instructions.push(["pipeline",s,e,i]),new L(this,this.instructions.length)}pushGet(t,e){let r=this.capture(t.dup());return this.instructions.push(["pipeline",r,e]),new L(this,this.instructions.length)}capture(t){if(t instanceof L&&t.mapper===this)return t.idx;let e=this.captureMap.get(t);if(e===void 0){if(this.context.parent){let r=this.context.parent.capture(t);this.context.captures.push(r)}else this.context.captures.push(t);e=-this.context.captures.length,this.captureMap.set(t,e)}return e}exportStub(t){throw new Error("Can't construct an RpcTarget or RPC callback inside a mapper function. Try creating a new RpcStub outside the callback first, then using it inside the callback.")}exportPromise(t){return this.exportStub(t)}getImport(t){return this.capture(t)}unexport(t){}createPipe(t){throw new Error("Cannot send ReadableStream inside a mapper function.")}onSendError(t){}};z.sendMap=(t,e,r)=>{let i=new Je(t,e),s;try{s=m.fromAppReturn(Ie(i.pushCall.bind(i),()=>r(new f(i.makeInput(),[]))))}finally{i.unregister()}if(s instanceof Promise)throw s.catch(n=>{}),new Error("RPC map() callbacks cannot be async.");return new f(i.makeOutput(s),[])};function O(){throw new Error("Attempted to use an abstract placeholder from a mapper function. Please make sure your map function has no side effects.")}var L=class extends E{mapper;idx;constructor(t,e){super(),this.mapper=t,this.idx=e}dup(){return this}dispose(){}get(t){if(t.length==0)return this;if(B)return B.pushGet(this,t);O()}call(t,e){e.dispose(),O()}map(t,e,r){for(let i of e)i.dispose();O()}pull(){O()}ignoreUnhandledRejections(){}onBroken(t){O()}},Ge=class{captures;variables;constructor(t,e){this.captures=t,this.variables=[e]}dispose(){for(let t of this.variables)t.dispose()}apply(t){try{if(t.length<1)throw new Error("Invalid empty mapper function.");for(let e of t.slice(0,-1)){let r=new A(this).evaluateCopy(e);if(r.value instanceof k){let i=X(r.value);if(i){this.variables.push(i);continue}}this.variables.push(new w(r))}return new A(this).evaluateCopy(t[t.length-1])}finally{for(let e of this.variables)e.dispose()}}importStub(t){throw new Error("A mapper function cannot refer to exports.")}importPromise(t){return this.importStub(t)}getExport(t){return t<0?this.captures[-t-1]:this.variables[t]}getPipeReadable(t){throw new Error("A mapper function cannot use pipe readables.")}getLimits(){return ee}};function oe(t,e,r,i,s){let n=new w(m.deepCopyFrom(t,e,r)),a=new Ge(i,n);try{return a.apply(s)}finally{a.dispose()}}z.applyMap=(t,e,r,i,s)=>{try{let n;if(t instanceof f)throw new Error("applyMap() can't be called on RpcPromise");if(t instanceof Array){let a=[];try{for(let o of t)a.push(oe(o,t,r,i,s))}catch(o){for(let l of a)l.dispose();throw o}n=m.fromArray(a)}else t==null?n=m.fromAppReturn(t):n=oe(t,e,r,i,s);return new w(n)}finally{for(let n of i)n.dispose()}};var Xe=class Q extends E{state;static create(e){let r=e.getWriter();return new Q({refcount:1,writer:r,closed:!1})}constructor(e,r){super(),this.state=e,r&&++e.refcount}getState(){if(this.state)return this.state;throw new Error("Attempted to use a WritableStreamStubHook after it was disposed.")}call(e,r){try{let i=this.getState();if(e.length!==1||typeof e[0]!="string")throw new Error("WritableStream stub only supports direct method calls");let s=e[0];if(s!=="write"&&s!=="close"&&s!=="abort")throw new Error(`Unknown WritableStream method: ${s}`);(s==="close"||s==="abort")&&(i.closed=!0);let n=s==="write"?r.deliverStreamWrite(i.writer):r.deliverCall(i.writer[s],i.writer);return new M(n.then(a=>new w(a)))}catch(i){return r.dispose(),new y(i)}}map(e,r,i){for(let s of r)s.dispose();return new y(new Error("Cannot use map() on a WritableStream"))}get(e){return new y(new Error("Cannot access properties on a WritableStream stub"))}dup(){let e=this.getState();return new Q(e,this)}pull(){return Promise.reject(new Error("Cannot pull a WritableStream stub"))}ignoreUnhandledRejections(){}dispose(){let e=this.state;this.state=void 0,e&&--e.refcount===0&&(e.closed||e.writer.abort(new Error("WritableStream RPC stub was disposed without calling close()")).catch(()=>{}),e.writer.releaseLock())}onBroken(e){}},Ke=262144,Qe=1073741824,Ze=65536,et=2,ne=1.25,tt=.9,rt=3,st=class{now;window=Ke;bytesInFlight=0;inStartupPhase=!0;delivered=0;deliveredTime=0;firstAckTime=0;firstAckDelivered=0;minRtt=1/0;roundsWithoutIncrease=0;lastRoundWindow=0;roundStartTime=0;constructor(t){this.now=t}onSend(t){this.bytesInFlight+=t;let e={sentTime:this.now(),size:t,deliveredAtSend:this.delivered,deliveredTimeAtSend:this.deliveredTime,windowAtSend:this.window,windowFullAtSend:this.bytesInFlight>=this.window};return{token:e,shouldBlock:e.windowFullAtSend}}onError(t){this.bytesInFlight-=t.size}onAck(t){let e=this.now();this.delivered+=t.size,this.deliveredTime=e,this.bytesInFlight-=t.size;let r=e-t.sentTime;if(this.minRtt=Math.min(this.minRtt,r),this.firstAckTime===0)this.firstAckTime=e,this.firstAckDelivered=this.delivered;else{let i,s;t.deliveredTimeAtSend===0?(i=this.firstAckTime,s=this.firstAckDelivered):(i=t.deliveredTimeAtSend,s=t.deliveredAtSend);let n=e-i,a=(this.delivered-s)/n,o=this.inStartupPhase?et:ne,l=a*this.minRtt*o;l=Math.min(l,t.windowAtSend*o),t.windowFullAtSend?l=Math.max(l,t.windowAtSend*tt):l=Math.max(l,this.window),this.window=Math.max(Math.min(l,Qe),Ze),this.inStartupPhase&&t.sentTime>=this.roundStartTime&&(this.window>this.lastRoundWindow*ne?this.roundsWithoutIncrease=0:++this.roundsWithoutIncrease>=rt&&(this.inStartupPhase=!1),this.roundStartTime=e,this.lastRoundWindow=this.window)}return this.bytesInFlight<this.window}};function it(t){let e,r=!1,i=new st(()=>performance.now()),s,n,a=()=>{r||(r=!0,t.dispose())};return new WritableStream({write(o,l){if(e!==void 0)throw e;let c=m.fromAppParams([o]),{promise:p,size:h}=t.stream(["write"],c);if(h===void 0)return p.catch(u=>{throw e===void 0&&(e=u),u});{let{token:u,shouldBlock:T}=i.onSend(h);if(p.then(()=>{i.onAck(u)&&s&&(s(),s=void 0,n=void 0)},P=>{i.onError(u),e===void 0&&(e=P,l.error(P),a()),n&&(n(P),s=void 0,n=void 0)}),T)return new Promise((P,te)=>{s=P,n=te})}},async close(){if(e!==void 0)throw a(),e;let{promise:o}=t.stream(["close"],m.fromAppParams([]));try{await o}catch(l){throw e??l}finally{a()}},abort(o){if(e!==void 0)return;e=o??new Error("WritableStream was aborted"),n&&(n(e),s=void 0,n=void 0);let{promise:l}=t.stream(["abort"],m.fromAppParams([o]));l.then(()=>a(),()=>a())}})}var ot=class Z extends E{state;static create(e){return new Z({refcount:1,stream:e,canceled:!1})}constructor(e,r){super(),this.state=e,r&&++e.refcount}call(e,r){return r.dispose(),new y(new Error("Cannot call methods on a ReadableStream stub"))}map(e,r,i){for(let s of r)s.dispose();return new y(new Error("Cannot use map() on a ReadableStream"))}get(e){return new y(new Error("Cannot access properties on a ReadableStream stub"))}dup(){let e=this.state;if(!e)throw new Error("Attempted to dup a ReadableStreamStubHook after it was disposed.");return new Z(e,this)}pull(){return Promise.reject(new Error("Cannot pull a ReadableStream stub"))}ignoreUnhandledRejections(){}dispose(){let e=this.state;this.state=void 0,e&&--e.refcount===0&&(e.canceled||(e.canceled=!0,e.stream.locked||e.stream.cancel(new Error("ReadableStream RPC stub was disposed without being consumed")).catch(()=>{})))}onBroken(e){}};d.createWritableStreamHook=Xe.create;d.createWritableStreamFromHook=it;d.createReadableStreamHook=ot.create;var ge=Ve;return Ae(nt);})();
+diff --git a/test/helpers/menu-window.mjs b/test/helpers/menu-window.mjs
+index bafd2d3..17cf4ff 100644
+--- a/test/helpers/menu-window.mjs
++++ b/test/helpers/menu-window.mjs
+@@ -65,6 +65,7 @@ export async function menuWindow({
+   fetch,
+   electronBridgeFactory,
+   transparencyControl,
++  controlEnabled = true,
+ } = {}) {
+   const window = new Window({ url: "app://-/index.html" });
+   if (electronBridgeFactory) {
+@@ -116,14 +117,14 @@ export async function menuWindow({
+     activeId,
+     preferStored,
+     entries,
+-    control: {
++    control: controlEnabled ? {
+       available: true,
+       persistenceEnabled,
+       revision,
+       endpoint: "http://127.0.0.1:43123/v1/persistence",
+       token: CONTROL_TOKEN,
+       launcherName: "HeiGe 皮肤启动器",
+-    },
++    } : null,
+     ...(transparencyControl === undefined ? {} : { transparencyControl }),
+   };
+   const inject = () => window.eval(buildSkinMenuScript(buildOptions));
+diff --git a/test/injector.test.mjs b/test/injector.test.mjs
+index dcb93b4..d2a897d 100644
+--- a/test/injector.test.mjs
++++ b/test/injector.test.mjs
+@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
++import { loadTheme } from "../src/theme-schema.mjs";
+ 
+ import {
+   applySkin,
+@@ -442,3 +443,21 @@ test("apply target allowlist rejects malformed and duplicate IDs before resource
+   }
+   assert.equal(waits, 0);
+ });
++
++test("loads a local theme stylesheet and includes its decorations in the switcher", async () => {
++  FakeSession.expressions = [];
++  const { loaded, deps } = await fixture();
++  const customCss = 'html[data-heige-codex-skin="demo"] .composer-surface-chrome { border-image: none; }';
++  await writeFile(join(loaded.root, "theme.json"), JSON.stringify({
++    schemaVersion: 1, id: "demo", name: "Demo", hero: "hero.png", css: "theme.css",
++  }));
++  await writeFile(join(loaded.root, "theme.css"), customCss);
++  const theme = await loadTheme(loaded.root);
++  assert.equal(theme.customCss, customCss);
++  const result = await applySkin({ loadedTheme: theme, port: 9341, deps });
++  assert.equal(result.applied, 1);
++  assert.ok(FakeSession.expressions[0].includes("border-image: none"));
++  assert.ok(FakeSession.expressions[0].includes('"decorated":true'));
++  const payload = JSON.parse(FakeSession.expressions[0].match(/const data = (.+);/)[1]);
++  assert.ok(!payload.themes[0].css.includes("--heige-native-light-ink"));
++});
+diff --git a/test/native-theme.test.mjs b/test/native-theme.test.mjs
+new file mode 100644
+index 0000000..7c26063
+--- /dev/null
++++ b/test/native-theme.test.mjs
+@@ -0,0 +1,70 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import fs from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import vm from "node:vm";
++import { syncNativeTheme } from "../src/native-theme.mjs";
++
++test("two native theme cycles preserve new preferences with a standalone renderer and no theme SDK", async (t) => {
++  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "heige-native-theme-"));
++  t.after(() => fs.rm(directory, { recursive: true, force: true }));
++  const backupPath = path.join(directory, "native-gundam-theme-backup.json");
++  await fs.writeFile(path.join(directory, "theme.json"), JSON.stringify({ codexTheme: {
++    dark: { name: "dark", codeFontFamily: "SF Mono" }, light: { name: "light" },
++    codeThemeIds: { dark: "absolutely", light: "absolutely" }, appearanceTheme: "system",
++  } }));
++  const sdk = await fs.readFile(new URL("../src/vendor-capnweb-browser.js", import.meta.url), "utf8");
++  const preferences = new Map([
++    ["appearanceDarkChromeTheme", { name: "personal", codeFontFamily: "Menlo" }],
++    ["appearanceDarkCodeThemeId", "codex"], ["appearanceLightCodeThemeId", "codex"],
++    ["appearanceTheme", "light"],
++  ]);
++  const settings = {
++    read: async (key) => ({ configured: preferences.get(key) }),
++    write: async (key, value) => { preferences.set(key, structuredClone(value)); },
++  };
++  const standalone = "ws://127.0.0.1:9341/devtools/page/standalone";
++  const deps = {
++    fetchRendererTargets: async () => [
++      { type: "page", url: "app://-/index.html?initialRoute=/avatar-overlay", webSocketDebuggerUrl: "overlay" },
++      { type: "page", url: "app://-/index.html?initialRoute=/local/12345678-1234-1234-1234-123456789abc", webSocketDebuggerUrl: standalone },
++    ],
++    Session: class {
++      constructor(url) { assert.equal(url, standalone); }
++      async open() {}
++      close() {}
++      async evaluate(expression) {
++        assert.equal(expression.includes(sdk), true);
++        const result = await vm.runInNewContext(expression.replace(sdk, "const HeigeCapnWeb = globalThis.testSdk;"), {
++          testSdk: { newMessagePortRpcSession: () => ({ services: { settings }, [Symbol.dispose]() {} }) },
++          Symbol, MessageChannel: class { port1 = {}; port2 = { close() {} }; },
++          location: { origin: "app://-" },
++          window: { postMessage() {}, electronBridge: { sendMessageFromView: async () => {} } },
++        });
++        return JSON.parse(JSON.stringify(result));
++      }
++    },
++  };
++  const run = (mode, nativeTheme) => syncNativeTheme({ mode, directory: mode === "apply" ? directory : undefined, backupPath, nativeTheme, deps });
++  await run("apply");
++  const firstBackup = await fs.readFile(backupPath, "utf8");
++  const secondTheme = { dark: { name: "00", codeFontFamily: "SF Mono" }, light: { name: "00 light" },
++    codeThemeIds: { dark: "absolutely", light: "absolutely" }, appearanceTheme: "system" };
++  await run("apply", secondTheme);
++  assert.deepEqual(preferences.get("appearanceDarkChromeTheme"), secondTheme.dark);
++  assert.equal(await fs.readFile(backupPath, "utf8"), firstBackup);
++  const firstRestore = await run("restore");
++  assert.equal(preferences.get("appearanceDarkCodeThemeId"), "codex");
++  assert.equal(preferences.get("appearanceLightChromeTheme"), undefined);
++  assert.equal(preferences.get("appearanceTheme"), "light");
++  preferences.set("appearanceDarkChromeTheme", { name: "new personal", codeFontFamily: "Monaco" });
++  preferences.set("appearanceTheme", "dark");
++  await run("apply");
++  await run("restore");
++  assert.deepEqual(preferences.get("appearanceDarkChromeTheme"), { name: "new personal", codeFontFamily: "Monaco" });
++  assert.equal(preferences.get("appearanceTheme"), "dark");
++  assert.equal((await fs.readdir(path.join(directory, "native-gundam-theme-backup-archives"))).length, 2);
++  assert.equal(await fs.readFile(firstRestore.archivePath, "utf8"), firstBackup);
++  assert.equal((await fs.readdir(directory)).includes(path.basename(backupPath)), false);
++});
+diff --git a/test/scripts.test.mjs b/test/scripts.test.mjs
+index 1b40f87..1d8c8ba 100644
+--- a/test/scripts.test.mjs
++++ b/test/scripts.test.mjs
+@@ -261,7 +261,7 @@ test("the default normal quit request is PID-bound and never addresses a bundle
+   assert.doesNotMatch(calls[0][1].join(" "), /com\.openai\.codex|application id/i);
+ });
+ 
+-test("the default macOS launcher directly spawns the exact app executable", async () => {
++test("the macOS Codex launcher activates the exact app through LaunchServices", async () => {
+   const calls = [];
+   const child = new EventEmitter();
+   child.pid = 5252;
+@@ -283,8 +283,9 @@ test("the default macOS launcher directly spawns the exact app executable", asyn
+   assert.deepEqual(await launched, { pid: 5252 });
+   assert.deepEqual(calls, [
+     ["spawn",
+-      "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
++      "/usr/bin/open",
+       [
++        "-a", "/Applications/ChatGPT.app", "--args",
+         "--remote-debugging-address=127.0.0.1",
+         "--remote-debugging-port=9341",
+       ],
+@@ -1183,3 +1184,15 @@ test("lifecycle shell entrypoints contain no independent process or service muta
+   assert.match(disabled, /本次皮肤继续使用/);
+   assert.match(disabled, /下次启动完全原生/);
+ });
++
++test("Codex activation waits for the renderer and targets its verified process", async () => {
++  const { activateMacosApp } = await import('../src/lifecycle-helper.mjs');
++  const calls = [];
++  await activateMacosApp({ appPath: '/Applications/ChatGPT.app', port: 9341 }, {
++    waitTargets: async (port) => { calls.push(['ready', port]); return [{ type: 'page', url: 'app://-/index.html?initialRoute=%2Flocal%2F01a2547c-e453-7283-a14f-bf7250e1c801' }]; },
++    waitCommitted: async () => { calls.push(['dom']); },
++    readProcess: async () => { calls.push(['owner']); return { pid: 4242 }; },
++    execFile: async (file, args) => { calls.push(['activate', file, args.at(-1)]); assert.match(args[3], /activateWithOptions\(3\)/); },
++  });
++  assert.deepEqual(calls, [['ready', 9341], ['dom'], ['owner'], ['activate', '/usr/bin/osascript', '4242']]);
++});
+diff --git a/test/skin-menu.dom.test.mjs b/test/skin-menu.dom.test.mjs
+index 8acf6c3..3e091d9 100644
+--- a/test/skin-menu.dom.test.mjs
++++ b/test/skin-menu.dom.test.mjs
+@@ -1009,6 +1009,8 @@ test("HTTP upload immediately inserts a formal user theme row in 我的主题",
+ 
+ test("CSP-blocked upload ACK upserts a formal user theme row", async (t) => {
+   const page = await menuWindow({
++    activeId: "gundam-rx78",
++    entries: [{ id: "gundam-rx78", nativeAppearance: true, name: "高达", css: "html {}", decorated: true, copy: { card1: "甲板" } }, { id: "miku-488137", name: "Miku", css: "html {}" }],
+     revision: 7,
+     fetch: async () => { throw new Error("Failed to fetch"); },
+   });
+@@ -1018,9 +1020,15 @@ test("CSP-blocked upload ACK upserts a formal user theme row", async (t) => {
+     decodedHeight: 100,
+   });
+   t.after(restore);
++  page.document.body.insertAdjacentHTML("afterbegin", '<main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home"></div></main>');
++  page.window.__heigeCodexSkin.setTheme("gundam-rx78");
++  assert.ok(page.document.querySelector("[data-heige-theme-stage]"));
+   await page.openThemeCenter();
+   await upload(page, { bytes: png(100, 100), name: "csp.png" });
+ 
++  assert.equal(page.document.querySelector("[data-heige-theme-stage],[data-heige-theme-glyph]"), null);
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++  assert.equal(page.themeId, "custom-upload");
+   const pending = page.window.__heigeCodexSkinRuntime.status().controlRequest;
+   assert.equal(pending?.action, "publish-user-theme");
+   assert.equal(typeof pending?.image, "string");
+@@ -2146,3 +2154,19 @@ test("dispose removes transparency properties and listeners and invalidates the
+   assert.equal(opacity(page, "sidebar"), "");
+   assert.equal(page.window.localStorage.getItem("heigeCodexTransparency"), "80", "dispose retains the saved preference");
+ });
++
++
++test("local quick image removes material decorations and requests native restoration", async (t) => {
++  const page = await menuWindow({ controlEnabled: false, activeId: "gundam-rx78", entries: [
++    { id: "gundam-rx78", nativeAppearance: true, name: "高达", css: "html {}", decorated: true, copy: { card1: "甲板" } },
++  ] });
++  t.after(() => page.close());
++  page.document.body.insertAdjacentHTML("afterbegin", '<main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home"></div></main>');
++  page.window.__heigeCodexSkin.setTheme("gundam-rx78");
++  assert.ok(page.document.querySelector("[data-heige-theme-stage]"));
++  t.after(installSuccessfulImagePipeline(page, { decodedWidth: 100, decodedHeight: 100 }));
++  await page.window.__heigeCodexSkin.importFromDataUrl("data:image/png;base64," + png(100, 100).toString("base64"), "quick");
++  assert.equal(page.themeId, "custom-upload");
++  assert.equal(page.document.querySelector("[data-heige-theme-stage],[data-heige-theme-glyph],[data-heige-theme-card]"), null);
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++});
+diff --git a/test/target-classifier.test.mjs b/test/target-classifier.test.mjs
+index 3fc6a97..79951b7 100644
+--- a/test/target-classifier.test.mjs
++++ b/test/target-classifier.test.mjs
+@@ -15,6 +15,7 @@ function target(url, overrides = {}) {
+ 
+ test("recognizes only the observed Codex main and avatar overlay URLs", () => {
+   assert.equal(classifyCodexTarget(target("app://-/index.html")), "main");
++  assert.equal(classifyCodexTarget(target("app://-/index.html?initialRoute=%2Flocal%2F01a2547c-e453-7283-a14f-bf7250e1c801")), "main");
+   assert.equal(
+     classifyCodexTarget(target("app://-/index.html?initialRoute=%2Favatar-overlay")),
+     "overlay",
+diff --git a/test/theme-decorations.test.mjs b/test/theme-decorations.test.mjs
+new file mode 100644
+index 0000000..1fb4ca1
+--- /dev/null
++++ b/test/theme-decorations.test.mjs
+@@ -0,0 +1,251 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { menuWindow } from "./helpers/menu-window.mjs";
++
++test("decorated themes annotate native controls and cleanly switch to a normal theme", async (t) => {
++  const page = await menuWindow({ entries: [
++    { id: "miku-488137", name: "Miku", css: "html {}" },
++    { id: "gundam-rx78", nativeAppearance: true, name: "高达", css: "html {}", decorated: true, appearance: "dark",
++      copy: { headline: "高达，站上大地", tagline: "WHITE BASE",
++        card1: "White Base 发进甲板", card2: "绿色瞄准电脑", card3: "Core Fighter 整备", card4: "最后射击档案",
++        cardPrompt1: "介绍这个项目的结构和主要模块。" } },
++  ] });
++  t.after(() => page.window.happyDOM.close());
++  page.document.documentElement.setAttribute("data-theme", "light");
++  page.document.body.insertAdjacentHTML("afterbegin", `
++    <aside class="app-shell-left-panel"><button>新聊天<svg></svg></button></aside>
++    <main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home">
++    <div data-composer-surface-variant="default"><div data-codex-composer contenteditable="true"></div><button aria-label="添加文件等内容"><svg></svg></button></div></div></main>`);
++  page.window.__heigeCodexSkin.setTheme("gundam-rx78");
++  assert.equal(page.document.querySelector("aside svg").getAttribute("data-heige-theme-glyph"), "new-task");
++  assert.equal(page.document.querySelector(".heige-theme-hero-title").textContent, "高达，站上大地");
++  assert.equal(page.document.querySelector("main").hasAttribute("data-heige-theme-home"), true);
++  assert.equal(page.document.documentElement.getAttribute("data-theme"), "dark");
++  assert.equal(page.document.querySelectorAll("[data-heige-theme-card]").length, 4);
++  assert.equal(page.document.querySelector('[data-heige-theme-card="3"] .heige-theme-card-caption').textContent, "Core Fighter 整备");
++  let inserted = null;
++  page.document.execCommand = (command, _ui, value) => { inserted = { command, value }; return true; };
++  page.document.querySelector('[data-heige-theme-card="1"]').click();
++  assert.deepEqual(inserted, { command: "insertText", value: "介绍这个项目的结构和主要模块。" });
++  assert.equal(page.document.querySelector('[data-composer-surface-variant] svg').getAttribute("data-heige-theme-glyph"), "attach");
++  page.window.__heigeCodexSkin.setTheme("miku-488137");
++  assert.equal(page.document.querySelector("[data-heige-theme-stage]"), null);
++  assert.equal(page.document.querySelector("[data-heige-theme-glyph]"), null);
++  assert.equal(page.document.querySelector("[data-heige-theme-card]"), null);
++  assert.equal(page.document.documentElement.getAttribute("data-theme"), "light");
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++});
++
++test("material theme intro mounts on load and is removed with the theme", async (t) => {
++  const page = await menuWindow({ entries: [{
++    id: "miku-488137", name: "Material", decorated: true,
++    css: 'html { --cts-asset-intro: url("data:image/png;base64,aGVpZ2U="); }',
++  }] });
++  t.after(() => page.window.happyDOM.close());
++  assert.ok(page.document.querySelector("#heige-theme-intro .cts-intro-figure"));
++  page.window.__heigeCodexSkin.setTheme("miku-488137");
++  assert.equal(page.document.querySelector("#heige-theme-intro"), null, "同主题确认不能重新播放开场");
++  page.window.__heigeCodexSkin.clearTheme();
++  assert.equal(page.document.querySelector("#heige-theme-intro"), null);
++});
++
++test("material images share blob URLs and release them when the menu generation ends", async (t) => {
++  const created = [], revoked = [];
++  const page = await menuWindow({
++    entries: [{ id: "miku-488137", name: "Material", decorated: true,
++      css: 'html { --art: url("data:image/png;base64,aGVpZ2U="); --same: url("data:image/png;base64,aGVpZ2U="); }' }],
++    electronBridgeFactory: (window) => {
++      const create = window.URL.createObjectURL, revoke = window.URL.revokeObjectURL;
++      window.URL.createObjectURL = (blob) => { const url = create(blob); created.push(url); return url; };
++      window.URL.revokeObjectURL = (url) => { revoked.push(url); revoke(url); };
++      t.after(() => { window.URL.createObjectURL = create; window.URL.revokeObjectURL = revoke; });
++      return {};
++    },
++  });
++  t.after(() => page.window.happyDOM.close());
++  assert.equal(created.length, 1);
++  assert.match(page.document.querySelector("#heige-codex-skin-style").textContent, /blob:/);
++  assert.doesNotMatch(page.document.querySelector("#heige-codex-skin-style").textContent, /base64/);
++  page.runtime.dispose();
++  assert.deepEqual(revoked, created);
++});
++
++test("authorized persistence API uses the existing controller handshake", async (t) => {
++  const requests = [];
++  const page = await menuWindow({ persistenceEnabled: false, fetch: async (_url, options) => {
++    requests.push(JSON.parse(options.body));
++    return { ok: true, json: async () => ({ ok: true, persistenceEnabled: true, revision: 8 }) };
++  } });
++  t.after(() => page.window.happyDOM.close());
++  await page.window.__heigeCodexSkin.setPersistence(true);
++  assert.deepEqual(requests, [{ revision: 7, persistenceEnabled: true }]);
++  assert.equal(page.switch.getAttribute("aria-checked"), "true");
++});
++
++test("streaming replies and typing do not rescan material theme geometry", async (t) => {
++  const page = await menuWindow({ entries: [{ id: "miku-488137", name: "Material", decorated: true, css: "html {}",
++    copy: { card1: "甲板", card2: "瞄准", card3: "战机", card4: "档案" } }] });
++  t.after(() => page.window.happyDOM.close());
++  page.document.body.insertAdjacentHTML("afterbegin", '<main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home"><div data-composer-markdown></div></div><div data-turn-response="answer"></div></main>');
++  page.window.__heigeCodexSkin.setTheme("miku-488137");
++  await new Promise((resolve) => setTimeout(resolve, 40));
++  let reads = 0;
++  page.document.querySelector("main").getBoundingClientRect = () => { reads += 1; return { width: 1000, height: 800 }; };
++  page.document.querySelector('[data-composer-markdown]').insertAdjacentHTML("beforeend", "<p>正在输入</p>");
++  page.document.querySelector('[data-turn-response]').insertAdjacentHTML("beforeend", "<div><button>复制代码</button><p>流式回复</p></div>");
++  await new Promise((resolve) => setTimeout(resolve, 40));
++  assert.equal(reads, 0);
++});
++
++test("composer resize moves the cards without scanning unrelated controls and disconnects on exit", async (t) => {
++  const observers = [];
++  const page = await menuWindow({ entries: [{ id: "gundam-rx78", nativeAppearance: true, name: "高达", decorated: true, css: "html {}", copy: { card1: "甲板" } }], activeId: "gundam-rx78",
++    electronBridgeFactory: (window) => {
++      window.ResizeObserver = class {
++        targets = new Set();
++        constructor(callback) { this.callback = callback; observers.push(this); }
++        observe(node) { this.targets.add(node); }
++        unobserve(node) { this.targets.delete(node); }
++        disconnect() { this.targets.clear(); }
++      };
++      return {};
++    },
++  });
++  t.after(() => page.close());
++  page.document.body.insertAdjacentHTML("afterbegin", '<main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home"><div data-composer-markdown></div></div></main>');
++  const main = page.document.querySelector("main"), composer = main.querySelector("[data-codex-composer-root]");
++  let top = 660;
++  main.getBoundingClientRect = () => ({ top: 0, width: 1000, height: 800 });
++  composer.getBoundingClientRect = () => ({ top, height: 800 - top });
++  page.window.__heigeCodexSkin.setTheme("gundam-rx78");
++  const stage = main.querySelector("[data-heige-theme-stage]");
++  const sizeObserver = observers.at(-1);
++  assert.deepEqual([...sizeObserver.targets], [main, composer]);
++  assert.equal(stage.style.getPropertyValue("--heige-cards-bottom"), "164px");
++  let scans = 0;
++  const queryAll = page.document.querySelectorAll.bind(page.document);
++  page.document.querySelectorAll = (...args) => { scans += 1; return queryAll(...args); };
++  top = 480;
++  sizeObserver.callback();
++  assert.equal(stage.style.getPropertyValue("--heige-cards-bottom"), "344px");
++  assert.equal(scans, 0);
++  page.window.__heigeCodexSkin.clearTheme();
++  assert.equal(sizeObserver.targets.size, 0);
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++});
++
++
++test("native appearance metadata follows RX and 00 switches and is cleared only after backend ACK", async (t) => {
++  const page = await menuWindow({ activeId: "gundam-rx78", entries: [
++    { id: "gundam-rx78", name: "RX", decorated: true, nativeAppearance: true, css: "html {}" },
++    { id: "gundam-00-raiser", name: "00", decorated: true, nativeAppearance: true, css: "html {}" },
++    { id: "miku-488137", name: "Miku", css: "html {}" },
++  ] });
++  t.after(() => page.close());
++  page.window.__heigeCodexSkin.setTheme("gundam-00-raiser");
++  assert.equal(page.themeId, "gundam-00-raiser");
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++  page.runtime.nativeThemeRestored();
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, undefined);
++  page.window.__heigeCodexSkin.setTheme("gundam-rx78");
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++  page.runtime.nativeThemeRestored();
++  page.window.__heigeCodexSkin.clearTheme();
++  assert.equal(page.themeId, null);
++  assert.equal(page.runtime.status().nativeThemeRestoreRequested, true);
++});
++
++
++test("GN power cycles through standby, active and burst, pauses, and cleans up on theme exit", async (t) => {
++  const page = await menuWindow({ activeId: "gundam-00-raiser", entries: [
++    { id: "gundam-00-raiser", name: "00", decorated: true, css: "html { --heige-gn-particles: 1; }", copy: { card1: "探索" } },
++    { id: "miku-488137", name: "Miku", css: "html {}" },
++  ] });
++  const scheduled = new Map();
++  const originalSet = page.window.setTimeout, originalClear = page.window.clearTimeout;
++  let sequence = 100000, hidden = false;
++  page.window.setTimeout = (callback, delay, ...args) => {
++    if (delay >= 2000 && delay <= 12000) {
++      const id = ++sequence; scheduled.set(id, { callback, delay }); return id;
++    }
++    return originalSet.call(page.window, callback, delay, ...args);
++  };
++  page.window.clearTimeout = (id) => {
++    if (!scheduled.delete(id)) originalClear.call(page.window, id);
++  };
++  t.after(() => { page.close(); page.window.setTimeout = originalSet; page.window.clearTimeout = originalClear; });
++  Object.defineProperty(page.document, "hidden", { configurable: true, get: () => hidden });
++  const gpuCalls = { draws: 0, programs: 0, buffers: 0, textures: 0, shaders: 0 };
++  const gl = {
++    createShader: () => ({}), createProgram: () => ({}), createBuffer: () => ({}), createTexture: () => ({}),
++    getShaderParameter: () => true, getProgramParameter: () => true,
++    getAttribLocation: () => 0, getUniformLocation: () => ({}),
++    drawArrays: () => { gpuCalls.draws += 1; },
++    deleteProgram: () => { gpuCalls.programs += 1; }, deleteBuffer: () => { gpuCalls.buffers += 1; },
++    deleteTexture: () => { gpuCalls.textures += 1; }, deleteShader: () => { gpuCalls.shaders += 1; },
++  };
++  for (const name of ["shaderSource", "compileShader", "attachShader", "linkProgram", "useProgram", "bindBuffer", "bufferData", "enableVertexAttribArray", "vertexAttribPointer", "activeTexture", "bindTexture", "texImage3D", "texParameteri", "uniform1i", "uniform1f", "uniform2f", "uniform4f", "viewport", "clear"]) gl[name] = () => {};
++  const originalContext = page.window.HTMLCanvasElement.prototype.getContext;
++  page.window.HTMLCanvasElement.prototype.getContext = function(type) { assert.equal(type, "webgl2"); return gl; };
++  t.after(() => { page.window.HTMLCanvasElement.prototype.getContext = originalContext; });
++  page.document.body.insertAdjacentHTML("afterbegin", '<main data-app-shell-main-surface="default"><div data-codex-composer-root data-composer-placement="home"></div></main>');
++  page.window.__heigeCodexSkin.setTheme("gundam-00-raiser");
++  const field = page.document.querySelector("[data-heige-gn-particles]");
++  assert.equal(field.getAttribute("aria-hidden"), "true");
++  assert.equal(field.querySelectorAll(".heige-gn-emitter").length, 2);
++  assert.equal(field.querySelectorAll(".heige-gn-particle").length, 96);
++  assert.equal(field.heigeWake.getAttribute("aria-hidden"), "true");
++  assert.equal(field.heigeWake.querySelectorAll("canvas.heige-gn-energy-canvas").length, 1);
++  assert.equal(field.heigeWake.querySelectorAll(".heige-gn-ring-emission,.heige-gn-stream-core").length, 0);
++  const energy = field.heigeEnergy;
++  assert.equal(energy.status.kind, "webgl2-volume");
++  energy.resize(1000, 700, 550, 40, 400, 600);
++  assert.equal(energy.status.width, 760);
++  assert.equal(energy.status.running, false);
++  const filter = field.querySelector("filter"), main = field.parentElement;
++  assert.ok(main.style.getPropertyValue("--heige-transam-filter").includes(filter.id));
++  assert.equal(filter.getAttribute("color-interpolation-filters"), "sRGB");
++  for (const band of ["30", "50", "100"]) assert.equal(field.querySelectorAll('[data-gn-band="' + band + '"]').length, 32);
++  assert.equal(field.dataset.heigeGnPower, "30");
++  const advance = (delay) => {
++    assert.equal(scheduled.size, 1);
++    const [id, timer] = [...scheduled][0];
++    assert.equal(timer.delay, delay);
++    scheduled.delete(id); timer.callback();
++  };
++  advance(12000); assert.equal(field.dataset.heigeGnPower, "50");
++  advance(8000);
++  assert.equal(field.dataset.heigeGnPower, "50");
++  assert.equal(field.dataset.heigeGnPhase, "arming");
++  assert.equal(field.heigeCockpit.dataset.phase, "arming");
++  assert.equal(field.heigeCockpit.getAttribute("aria-hidden"), "true");
++  assert.ok(field.heigeCockpit.textContent.includes("TRANS-AM"));
++  advance(2400); assert.equal(field.dataset.heigeGnPower, "100");
++  assert.equal(field.heigeCockpit.dataset.phase, "transam");
++  assert.equal(field.heigeWake.dataset.phase, "transam");
++  assert.equal(field.querySelector(".heige-gn-power-label").textContent, "Trans-Am 100%");
++  assert.equal(energy.status.running, true);
++  assert.ok(gpuCalls.draws > 0);
++  energy.setPaused(true); assert.equal(energy.status.running, false);
++  energy.setPaused(false); assert.equal(energy.status.running, true);
++  advance(4000); assert.equal(field.dataset.heigeGnPower, "30");
++  assert.equal(energy.status.running, false);
++  hidden = true; page.document.dispatchEvent(new page.window.Event("visibilitychange"));
++  assert.equal(field.hasAttribute("data-heige-gn-paused"), true);
++  assert.equal(field.heigeCockpit.hasAttribute("data-heige-gn-paused"), true);
++  assert.equal(field.heigeWake.hasAttribute("data-heige-gn-paused"), true);
++  assert.equal(scheduled.size, 0);
++  hidden = false; page.document.dispatchEvent(new page.window.Event("visibilitychange"));
++  assert.equal(field.hasAttribute("data-heige-gn-paused"), false);
++  assert.equal(field.heigeCockpit.hasAttribute("data-heige-gn-paused"), false);
++  assert.equal(scheduled.size, 1);
++  page.window.__heigeCodexSkin.setTheme("miku-488137");
++  assert.equal(page.document.querySelector("[data-heige-gn-particles]"), null);
++  assert.equal(page.document.querySelector(".heige-gn-cockpit"), null);
++  assert.equal(page.document.querySelector(".heige-gn-wake"), null);
++  assert.equal(main.style.getPropertyValue("--heige-transam-filter"), "");
++  assert.equal(page.document.getElementById(filter.id), null);
++  assert.equal(energy.status.disposed, true);
++  assert.deepEqual({ programs: gpuCalls.programs, buffers: gpuCalls.buffers, textures: gpuCalls.textures, shaders: gpuCalls.shaders }, { programs: 1, buffers: 1, textures: 1, shaders: 2 });
++  assert.equal(scheduled.size, 0);
++});
+diff --git a/test/theme-schema.test.mjs b/test/theme-schema.test.mjs
+index bbff7c6..db0d312 100644
+--- a/test/theme-schema.test.mjs
++++ b/test/theme-schema.test.mjs
+@@ -304,3 +304,16 @@ test("rejects a hero reached through a symlink outside the theme", async () => {
+     await rm(outside, { force: true, recursive: true });
+   }
+ });
++
++
++test("loads native appearance metadata without changing the normalized public manifest", async () => {
++  const variant = { accent: "#6DE3AD", ink: "#EDF6F7", surface: "#07151E", contrast: 62, opaqueWindows: true,
++    fonts: { code: "SF Mono", ui: "Avenir Next" }, semanticColors: { diffAdded: "#73CFA2", diffRemoved: "#F1828F", skill: "#F2A34B" } };
++  const codexTheme = { appearanceTheme: "system", codeThemeIds: { dark: "absolutely", light: "absolutely" }, dark: variant, light: variant };
++  await withTheme({ ...minimalManifest, codexTheme }, async (root) => {
++    await writeFile(join(root, "hero.png"), png(80, 80));
++    const loaded = await loadTheme(root);
++    assert.deepEqual(loaded.nativeTheme, codexTheme);
++    assert.equal(Object.hasOwn(loaded.manifest, "codexTheme"), false);
++  });
++});

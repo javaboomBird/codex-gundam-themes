@@ -1,0 +1,13 @@
+00 Raiser · 双炉同步，非官方个人桌面主题。
+发布项目：https://github.com/javaboomBird/codex-gundam-00-theme
+引擎：https://github.com/HeiGeAi/heige-codex-skin-studio
+规范代码来源：Wangnov/awesome-codex-skins，提交2472d4e8db4592768a303876b9bd152f6df12152。
+代码MIT与角色/画面素材使用范围分开，见LICENSE、ASSET-NOTICE.md和licenses/。
+主立绘、背景、四卡为AI辅助生成，提示词见GENERATION.json；Haro为自制SVG。
+不包含RX-78-2原版画面、参考视频或动画截图。
+构型参考：https://tamashiiweb.com/item/10336/ 、https://tamashiiweb.com/item/13050/
+动效参考：https://www.bilibili.com/video/BV1rN4y1Y7KZ/ 前10秒。
+100%为GPU三维体积光、红/粉白过曝核心、粒子光雾及尾迹；30%/50%常态为绿色。
+需要macOS Codex Desktop、WebGL2及本项目的HeiGe支持补丁；推荐运行仓库install.command。
+原生外观由引擎同步；退出主题恢复进入前偏好。无需单独应用配色脚本。
+不需要安装或分发RX主题才能恢复偏好。
