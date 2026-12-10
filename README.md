@@ -117,6 +117,20 @@ scripts/encode-gif.sh /path/to/gundam-00-readme.webm
 
 本机短时爆发采样约 29.7 次绘制/秒；已检查停绘、正常阶段恢复、双窗口和资源清理。完整范围见 [验证记录](docs/VALIDATION.md)。没有进行长时间温度／功耗或其他 GPU 机型测试，不宣称与参考片逐帧、像素或镜头完全一致。
 
+## 支持项目
+
+如果你喜欢这些高达主题，欢迎自愿打赏，支持后续机体和动效迭代。主题保持免费使用，打赏不附带额外功能或素材授权。
+
+<table>
+  <tr><th>支付宝</th><th>微信支付</th></tr>
+  <tr>
+    <td valign="top"><a href="docs/donations/alipay.png"><img src="docs/donations/alipay.png" width="300" alt="支付宝收款码"></a></td>
+    <td valign="top"><a href="docs/donations/wechat-pay.jpg"><img src="docs/donations/wechat-pay.jpg" width="300" alt="微信支付收款码"></a></td>
+  </tr>
+</table>
+
+点击图片可查看原图、放大二维码。收款码由项目维护者提供，仅在此展示，不包含在主题安装包中。
+
 ## 授权与来源
 
 **代码和文档为 MIT；素材、演示 GIF 及其嵌入素材不在 MIT 的覆盖范围内。** 本合集中的主题是 AI 辅助制作的非官方同人内容，以免费、个人、非商业用途提供；这不表示取得高达角色设计或商标授权。详见 [素材说明](ASSET-NOTICE.md) 与 [第三方署名](THIRD_PARTY_NOTICES.md)。

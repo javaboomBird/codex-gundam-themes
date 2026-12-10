@@ -13,3 +13,5 @@
 没有分发参考视频、原作动画截图、RX-78-2 原版画面或 HeiGe 的其他角色预设。参考链接仅用于说明设计来源。
 
 权利人可通过[本仓库 Issues](https://github.com/javaboomBird/codex-gundam-themes/issues)（标题建议为 `[Takedown] gundam-00-raiser`）联系维护者。维护者会核对并处理有关内容。
+
+`docs/donations/` 中的支付宝、微信收款码图片由项目维护者提供，仅用于本项目的自愿打赏展示，不属于代码 MIT 或主题同人素材授权。支付平台的名称和标识归各自权利人所有，不代表平台对本项目的背书。
