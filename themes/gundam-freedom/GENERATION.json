@@ -1,0 +1,148 @@
+{
+  "tool": "built-in image_gen",
+  "useCase": "stylized-concept",
+  "character": "ZGMF-X10A Freedom Gundam",
+  "encoding": {
+    "format": "WebP",
+    "tool": "cwebp",
+    "quality": 88,
+    "method": 6,
+    "alphaQuality": 100
+  },
+  "assets": {
+    "hero": {
+      "prompt": "Use case: stylized-concept. Asset type: transparent full-body mecha character illustration for a desktop theme. Draw the original Freedom Gundam, ZGMF-X10A from Gundam SEED, in a calm standing pose, three-quarter front view looking a little left. Classic accurate white angular armor, royal-blue chest, charcoal torso, small red waist and feet accents, yellow V-shaped forehead antenna, narrow green eyes. Dark blue and black layered fan-like mechanical wings mounted on the back open upward into a tall elegant silhouette. Grey inner frame, no gold joints. Normal adult-scale heroic robot proportions. Hands resting naturally. Detailed refined anime hard-surface illustration, crisp mechanical linework and carefully shaded armor, matching a premium Gundam 00 desktop illustration. Tall portrait composition, whole robot including both feet and all wing tips visible with clear margins. Soft cool lighting and very subtle cyan edge light. Actual transparent background with no scene, no floor and no ground plane. No text, logo, watermark, label, UI or collage.",
+      "source": "exec-8fbd67bf-cf6b-4299-be96-0d1c44dc89a1.png",
+      "output": "assets/hero.webp",
+      "transparentBackground": true,
+      "width": 1024,
+      "height": 1536
+    },
+    "wall": {
+      "prompt": "Use case: stylized-concept. Asset type: final raster artwork for a premium desktop coding theme matching a meticulous anime hard-surface mecha illustration. Crisp controlled linework, polished realistic armor shading, accurate mechanical panel lines, cool ivory-white, saturated royal blue, graphite navy, restrained cyan illumination and tiny amber highlights. Sophisticated, calm, mechanically plausible. No text, letters, numbers, captions, logos, watermarks or collage. Primary request: wide 16:10 near-empty dark navy orbital hangar viewport for an original Freedom Gundam themed desktop background. Empty central 65 percent and left-middle nearly uniform midnight blue with soft subtle depth, no robot or people. Sparse white-blue angular hangar structures only along far left and right edges and bottom corners, hints of layered blue-black mechanical wing-like architecture at the far right. Deep nearly starless blue space beyond the window. Very dim cyan edge lights, soft blue ambient lighting, extremely low contrast in center so application text is easy to read. No bright lights, celestial bodies or interfaces across middle. Only the backing environment, not a UI screenshot.",
+      "source": "exec-63b4ec88-676d-4dc8-8e13-a58f2332119c.png",
+      "output": "assets/wall.webp",
+      "transparentBackground": false,
+      "width": 1586,
+      "height": 992
+    },
+    "card-explore": {
+      "prompt": "Use case: stylized-concept. Asset type: final raster artwork for a premium desktop coding theme matching a meticulous anime hard-surface mecha illustration. Crisp controlled linework, polished realistic armor shading, accurate mechanical panel lines, cool ivory-white, saturated royal blue, graphite navy, restrained cyan illumination and tiny amber highlights. Sophisticated, calm, mechanically plausible. No text, letters, numbers, captions, logos, watermarks or collage. Primary request: wide 16:9 close composition of a quiet orbital navigation chart on a dark navy transparent glass plane, one thin cyan curved trajectory tracking above the blue Earth horizon in upper right, two or three small glowing plotted points, subtle blue orbital grid at upper left. Cinematic premium anime mechanical environment, no people, no robot. Most visual details in upper 75 percent, bottom 25 percent plain almost-black navy for a caption to be overlaid later. Restrained blue light. No text or numbers, no busy dashboard or panels.",
+      "source": "exec-bfdd9f4f-172d-435e-b532-594f6375dbdb.png",
+      "output": "assets/card-explore.webp",
+      "transparentBackground": false,
+      "width": 1672,
+      "height": 941
+    },
+    "card-build": {
+      "prompt": "Use case: stylized-concept. Asset type: final raster artwork for a premium desktop coding theme matching a meticulous anime hard-surface mecha illustration. Crisp controlled linework, polished realistic armor shading, accurate mechanical panel lines, cool ivory-white, saturated royal blue, graphite navy, restrained cyan illumination and tiny amber highlights. Sophisticated, calm, mechanically plausible. No text, letters, numbers, captions, logos, watermarks or collage. Primary request: wide 16:9 detailed mechanical close-up of the original ZGMF-X10A Freedom Gundam's blue-black layered backpack wings and shoulder-mounted plasma cannon housings, elegant tapered royal-blue outer fins over charcoal black inner layered wing vanes, small gray hinge mechanisms and white shoulder edge. Heroic clean engineering against a dim navy hangar. Focus on wing assembly, no robot face, no GN drive or green circular reactors, no gold joints. One deliberate cropped mechanical focal scene in upper 75 percent, bottom 25 percent plain dark navy for a real caption later. Blue rim illumination with a tiny cyan status glint.",
+      "source": "exec-c31d843b-dc76-47bc-99cc-6ac3c083dded.png",
+      "output": "assets/card-build.webp",
+      "transparentBackground": false,
+      "width": 1672,
+      "height": 941
+    },
+    "card-review": {
+      "prompt": "Use case: stylized-concept. Asset type: final raster artwork for a premium desktop coding theme matching a meticulous anime hard-surface mecha illustration. Crisp controlled linework, polished realistic armor shading, accurate mechanical panel lines, cool ivory-white, saturated royal blue, graphite navy, restrained cyan illumination and tiny amber highlights. Sophisticated, calm, mechanically plausible. No text, letters, numbers, captions, logos, watermarks or collage. Primary request: wide 16:9 tight three-quarter close-up of the original ZGMF-X10A Freedom Gundam's white armored face and part of royal-blue shoulder: recognizable narrow green eyes, red chin, white two-slit face mask, golden yellow V-fin crossing upper frame, crisp charcoal joints. Subtle thin cyan scanning line passes diagonally across armor, quiet navy inspection bay behind. Detailed elegant armor, no gold joints, no green spheres. Main face in upper-right portion, balanced dark space at left, bottom 25 percent plain dark navy for later real caption. No extra robot, no text, no HUD counters.",
+      "source": "exec-16289f67-a197-46b9-867c-d058fb7fc0b6.png",
+      "output": "assets/card-review.webp",
+      "transparentBackground": false,
+      "width": 1672,
+      "height": 941
+    },
+    "card-fix": {
+      "prompt": "Use case: stylized-concept. Asset type: final raster artwork for a premium desktop coding theme matching a meticulous anime hard-surface mecha illustration. Crisp controlled linework, polished realistic armor shading, accurate mechanical panel lines, cool ivory-white, saturated royal blue, graphite navy, restrained cyan illumination and tiny amber highlights. Sophisticated, calm, mechanically plausible. No text, letters, numbers, captions, logos, watermarks or collage. Primary request: wide 16:9 precision maintenance close-up of an ivory-white and royal-blue Freedom Gundam lower-leg armor assembly with a small open gray access hatch exposing dark intricate pistons and cable connectors, a single small warm amber diagnostic light beside the hatch. Dark blue-black engineering hangar, clean and calm, no people or hands, no explosions. Cropped mechanical focus in upper 75 percent, bottom 25 percent simple almost-black navy to hold a real caption later. Fine hard-surface anime linework, cool blue edge illumination, tiny warm amber contrast. No text or interface panels.",
+      "source": "exec-4e8c48c7-eb60-4e65-98db-aa4b600047a6.png",
+      "output": "assets/card-fix.webp",
+      "transparentBackground": false,
+      "width": 1672,
+      "height": 941
+    },
+    "fullburst": {
+      "prompt": "Use case: stylized-concept. Asset type: final transparent character sprite for an animated desktop Gundam theme.\nInput image 1 is a STYLE AND CHARACTER IDENTITY reference. Create a NEW WIDE POSE of the SAME original ZGMF-X10A Freedom Gundam, preserving its fine anime mechanical linework, crisp ivory-white armor shading, cobalt blue chest, dark charcoal abdomen and grey inner joints, tiny red waist/feet/chin details, yellow V-fin and narrow green eyes. Classic Freedom, not Strike Freedom: no gold inner frame, no GN spheres or shoulder reactors, no detached drones.\nComposition: SQUARE approximately 1536 by 1536, genuinely transparent background. Complete full body, centered in frontal view slightly turned toward viewer left. Body, head, arms and legs primarily within center horizontal 34–66 percent; whole feet down near 94 percent height. Leave margin around every tip and both feet. Back wings spread dramatically into a broad upward V. Left wing is wholly in x 5–34 percent, right wing wholly in x 66–95 percent, apart from mechanical roots at the upper shoulder-back around x34/66 percent and y30 percent. Long layered dark-blue/black feather-like MECHANICAL wing panels with blue outer blades, clearly separated fan layers, tips reaching the upper outer corners at y5–35 percent. Keep arm and torso silhouettes distinct from wing panels so both wings can be separated with CSS clipping.\nPose: iconic full-burst PREPARATION, suspended steady with legs slightly apart and knees relaxed, forward-facing mechanical equipment readable but NOT firing. Two long shoulder-mounted plasma cannons unfolded from the back and pointing forward beside the shoulders; two waist-mounted railguns unfolded outward and forward at either hip; one handheld grey beam rifle in the central right hand pointing slightly toward the viewer, chest-level perspective. Exactly five readable main barrels: two shoulder cannons, two hip railguns, one handheld rifle. Keep the forearms close to central body so they do not overlap wing panels. Hands and equipment rendered coherently. No laser beams, explosions, muzzle flashes, light trails or large aura, because effects will be rendered by the runtime.\nDetailed polished anime hard-surface character illustration matching the reference's controlled cool studio lighting and restrained cyan edge light. Actual transparent alpha background, no smoke, no scenery, no floor, no ground shadow plane, no text, no label, no logo, no watermark, no UI and no collage.",
+      "refinementPrompt": "Edit only the pose of the right forearm and handheld rifle in this image. Keep the entire head, body, legs, all armor colors and shading, both wide-open mechanical wings, both shoulder cannons and both hip railguns EXACTLY as they are, preserving the same square framing and all transparent margins. Move the right forearm inward close to the chest and point the handheld rifle nearly directly toward the viewer, so the rifle muzzle sits around horizontal 42 percent and vertical 38 percent of the full image. Keep this arm and rifle wholly inside the center 34–66 percent width so neither overlaps the left wing. Maintain the five readable cannon/rifle muzzles, normal correct hand grip and coherent mechanical anatomy. No firing beams, no muzzle flashes, no explosions. Preserve the crisp anime hard-surface linework, blue-black layered wings, classic white-blue-red Freedom Gundam identity and grey joints. Genuine transparent alpha background, no added background, no text or logos. Change only that one forearm-and-rifle placement.",
+      "reference": "assets/hero.webp",
+      "source": "exec-949dc863-4b3a-4b54-9cb9-07b4dbb6a0ce.png",
+      "output": "assets/hero-fullburst.webp",
+      "transparentBackground": true,
+      "width": 1254,
+      "height": 1254,
+      "pose": "Full-burst preparation: expanded wings, two shoulder cannons, two hip railguns and one central handheld rifle; effects rendered at runtime."
+    },
+    "fullburstV2": {
+      "prompt": "Use case: stylized-concept. Asset type: final transparent mecha character illustration for an animated desktop theme, square approximately 1536 by 1536.\nReference roles: Image 1 is the CURRENT STANDING ILLUSTRATION; preserve its refined hard-surface anime linework and cool shaded armor STYLE and original Freedom character identity only. Image 2 is an INCORRECT previous pose: do not copy that rigid stance or weapon directions. Images 3 and 4 are the same OFFICIAL GUNDAM BASE pose reference, image 4 shows the complete figure. Use that official airborne full-burst posture and equipment arrangement as the primary pose authority, but make a new illustrated artwork, NOT a photograph of a toy.\nCreate the original ZGMF-X10A Freedom Gundam from Gundam SEED airborne in a high-mobility full-burst preparation pose, viewed slightly three-quarter from its front-right so it aims toward viewer's LEFT FRONT. Its torso is slightly tilted and lively rather than square-on rigidly upright. Both legs are spread naturally in suspension, knees gently flexed with one leg more extended and the other bent back; both feet point downward, visibly NOT standing or touching ground. Whole body and all wing tips entirely inside the image with transparent safety margins.\nThe robot's RIGHT arm is on IMAGE LEFT: extend it to the LEFT FRONT holding ONE blue-white/gray beam rifle aimed away across the left side of the frame. The barrel should read in a three-quarter side view, NOT as a round muzzle pointed straight into the camera and NOT pressed against the chest. The robot's LEFT forearm on IMAGE RIGHT must carry its prominent solid anti-beam shield: a long angular white perimeter, deep navy blue face, a strong red vertical center stripe and white pointed lower tip; it shields that forearm while facing partly toward the viewer.\nCorrect original Freedom weapons: the TWO Balaena plasma cannons have distinctive long WHITE outer armor shells with dark inner barrels; they unfold FORWARD from the upper backpack wing roots and sit OVER each SHOULDER with muzzles aimed toward the same LEFT FRONT region as the rifle, foreshortened naturally. They are not two generic gray tubes pointing at the sky. The TWO Xiphias railguns unfold from the WAIST and extend FORWARD alongside the hips, aimed toward the same left-front general firing direction, not laterally left and right like extra wings. Shoulder cannons, waist railguns and the one rifle should be anatomically coherent and identifiable. This is the moment before firing: no beams, muzzle flashes, explosions, smoke or energy aura; runtime will add those.\nThe back carries TEN attached layered mechanical wing panels, five on either side, cobalt blue outer edges and deep graphite/navy vanes, spread into the classic original Freedom's broad fan silhouette. Keep the silhouette and wing arrangement loyal to the official pose references. No detached DRAGOON units, no golden joints or golden inner frame, no round GN spheres, no shoulder solar reactors, no redesign into Strike Freedom.\nPremium detailed controlled anime mechanical illustration matching image 1: cool ivory-white angular armor, royal blue chest and wing trim, dark charcoal abdomen, gray joints, small red waist/chin/feet accents, small yellow V-fin detail and green eyes. Clean readable edges, balanced soft studio-like illumination, subtle blue rim light. Transparent alpha background with absolutely no scenery, floor, ground plane or support stand. No text, writing, logo, watermark or UI. Prioritize the correct official suspension pose, visible shield and coherent forward-oriented weapons over decorative symmetry.",
+      "references": [
+        {
+          "image": 1,
+          "role": "Illustration style and original Freedom identity",
+          "path": "assets/hero.webp"
+        },
+        {
+          "image": 2,
+          "role": "Previous rejected pose; explicitly excluded as a pose model",
+          "path": "assets/hero-fullburst.webp"
+        },
+        {
+          "image": 3,
+          "role": "Private cropped screenshot of official pose",
+          "sourceUrl": "https://www.gundam-base.net/images/contents/2023/12/13-800x600.jpg"
+        },
+        {
+          "image": 4,
+          "role": "Full official pose viewed in browser",
+          "sourceUrl": "https://www.gundam-base.net/images/contents/2023/12/13-800x600.jpg"
+        }
+      ],
+      "officialSources": [
+        {
+          "url": "https://www.gundam-base.net/staffblog/49435.html",
+          "role": "Official full-burst pose article; used privately for pose reference."
+        },
+        {
+          "url": "https://www.gundam-base.net/images/contents/2023/12/13-800x600.jpg",
+          "role": "Primary official full-body full-burst pose reference viewed in browser; not included in theme package."
+        },
+        {
+          "url": "https://www.bandaispirits.co.jp/products/search/detail.php?grp_id=5325&prd_id=4549660079729000",
+          "role": "Official BANDAI SPIRITS product source verified by project owner."
+        },
+        {
+          "url": "https://bandai-a.akamaihd.net/bc/img/model/b/1000103483_1.jpg",
+          "role": "Official equipment and pose reference supplied by project owner."
+        },
+        {
+          "url": "https://bandai-a.akamaihd.net/bc/img/model/b/1000103483_2.jpg",
+          "role": "Official equipment and pose reference supplied by project owner."
+        }
+      ],
+      "source": "exec-22b82b8e-83d4-47c3-8498-be05e5265ce7.png",
+      "output": "assets/hero-fullburst-v2.webp",
+      "transparentBackground": true,
+      "width": 1254,
+      "height": 1254,
+      "pose": "Airborne asymmetric full-burst preparation: extended right rifle arm aimed to viewer left-front, shield on left forearm, two white Balaena shoulder cannon shells and two forward-unfolded Xiphias hip railguns.",
+      "muzzleAnchors": {
+        "shoulderLeft": [
+          0.175,
+          0.236
+        ],
+        "shoulderRight": [
+          0.542,
+          0.262
+        ],
+        "rifle": [
+          0.026,
+          0.342
+        ],
+        "waistLeft": [
+          0.279,
+          0.514
+        ],
+        "waistRight": [
+          0.466,
+          0.588
+        ]
+      }
+    }
+  }
+}

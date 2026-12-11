@@ -15,3 +15,7 @@
 权利人可通过[本仓库 Issues](https://github.com/javaboomBird/codex-gundam-themes/issues)（标题建议为 `[Takedown] gundam-00-raiser`）联系维护者。维护者会核对并处理有关内容。
 
 `docs/donations/` 中的支付宝、微信收款码图片由项目维护者提供，仅用于本项目的自愿打赏展示，不属于代码 MIT 或主题同人素材授权。支付平台的名称和标识归各自权利人所有，不代表平台对本项目的背书。
+
+`themes/gundam-freedom/assets/` 中的自由高达立绘、背景和四张卡面由内置 image_gen 辅助生成，Haro 沿用自制 SVG 的结构并调整配色，提示词见 `themes/gundam-freedom/GENERATION.json`。机体为《机动战士高达 SEED》的 ZGMF-X10A，设定参考[官方机体资料](https://gundam-official.com/seed/seed/mecha/detail.php?id=16)。这些同人素材、`preview/freedom-preview.html` 的内嵌副本及自由主题预览截图沿用上述免费、个人、非商业范围，不属于代码 MIT 许可。
+
+SEED 种子 SVG、射线场和驾驶舱仪表为参考公开官方动画后重新绘制的同人图形，来源与时间点见 `docs/FREEDOM-REFERENCE.md`；它们及演示副本沿用主题素材使用范围。官方动画帧、原片和音轨没有包含在主题包中。

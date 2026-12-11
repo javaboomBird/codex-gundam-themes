@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "gundam-freedom",
+  "name": "自由高达 · 苍翼展开",
+  "hero": "assets/hero.webp",
+  "css": "theme.css",
+  "appearance": "system",
+  "previewFocus": { "x": 50, "y": 38 },
+  "thumbnailFocus": { "x": 50, "y": 22 },
+  "thumbnailZoom": 125,
+  "colors": {
+    "accent": "#8FD9FF",
+    "secondary": "#E6B958",
+    "surface": "#081421",
+    "text": "#EFF5FB"
+  },
+  "copy": {
+    "brand": "Archangel",
+    "headline": "自由，向未来展开",
+    "tagline": "ZGMF-X10A · Freedom Gundam",
+    "card1": "探索 · 大天使航路",
+    "card2": "构建 · 苍翼展开",
+    "card3": "审查 · 多重锁定",
+    "card4": "修复 · 机体整备",
+    "cardPrompt1": "介绍这个项目的结构、主要模块和运行方式。",
+    "cardPrompt2": "帮我实现一个新功能：",
+    "cardPrompt3": "审查当前项目的代码，找出真实缺陷并给出准确位置。",
+    "cardPrompt4": "帮我定位并修复这个问题："
+  },
+  "codexTheme": {
+    "appearanceTheme": "system",
+    "codeThemeIds": { "dark": "absolutely", "light": "absolutely" },
+    "dark": {
+      "accent": "#8FD9FF",
+      "ink": "#EFF5FB",
+      "surface": "#081421",
+      "contrast": 62,
+      "opaqueWindows": true,
+      "fonts": { "code": "SF Mono", "ui": "Avenir Next, SF Pro Text, PingFang SC" },
+      "semanticColors": { "diffAdded": "#73CFA2", "diffRemoved": "#F1828F", "skill": "#E6B958" }
+    },
+    "light": {
+      "accent": "#2F75DC",
+      "ink": "#173047",
+      "surface": "#EFF5FB",
+      "contrast": 62,
+      "opaqueWindows": true,
+      "fonts": { "code": "SF Mono", "ui": "Avenir Next, SF Pro Text, PingFang SC" },
+      "semanticColors": { "diffAdded": "#26754F", "diffRemoved": "#AC3E53", "skill": "#875D16" }
+    }
+  }
+}

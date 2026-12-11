@@ -18,6 +18,7 @@ git init -q "$ENGINE"
 git -C "$ENGINE" remote add origin "$ENGINE_REPOSITORY"
 git -C "$ENGINE" fetch --depth 1 origin "$ENGINE_COMMIT"
 git -C "$ENGINE" checkout --detach FETCH_HEAD
+git -C "$ENGINE" update-index --refresh
 git -C "$ENGINE" apply --check --index "$ROOT/patches/heige-gundam-support.patch"
 git -C "$ENGINE" apply --index "$ROOT/patches/heige-gundam-support.patch"
 
@@ -25,15 +26,17 @@ HEIGE_SKIP_APPLY=1 /bin/zsh "$ENGINE/scripts/install.command"
 
 THEME_ROOT="$HOME/Library/Application Support/HeiGeCodexSkinStudio/themes"
 STATE_ROOT="$HOME/Library/Application Support/HeiGeCodexSkinStudio"
-if [[ -d "$THEME_ROOT/gundam-00-raiser" ]]; then
-  # 更新同名主题前保留用户可能调整过的文件。
-  BACKUP="$STATE_ROOT/theme-backups/gundam-00-raiser-$(date +%Y%m%dT%H%M%S)"
-  mkdir -p "${BACKUP:h}"
-  ditto "$THEME_ROOT/gundam-00-raiser" "$BACKUP"
-  print -- "原同名主题已备份：$BACKUP"
-fi
 mkdir -p "$THEME_ROOT"
-ditto "$ROOT/themes/gundam-00-raiser" "$THEME_ROOT/gundam-00-raiser"
-print -- '00 主题已安装，正在调用稳定入口应用…'
+for THEME in gundam-00-raiser gundam-freedom; do
+  if [[ -d "$THEME_ROOT/$THEME" ]]; then
+    # 更新同名主题前保留用户可能调整过的文件。
+    BACKUP="$STATE_ROOT/theme-backups/$THEME-$(date +%Y%m%dT%H%M%S)"
+    mkdir -p "${BACKUP:h}"
+    ditto "$THEME_ROOT/$THEME" "$BACKUP"
+    print -- "原同名主题已备份：$BACKUP"
+  fi
+  ditto "$ROOT/themes/$THEME" "$THEME_ROOT/$THEME"
+done
+print -- '00 与自由主题已安装，正在调用稳定入口应用 00…'
 "$HOME/.codex/heige-codex-skin-studio/scripts/apply.command" gundam-00-raiser
 print -- '完成。后续可在顶部「主题」菜单切换；常驻由你自行开启。'

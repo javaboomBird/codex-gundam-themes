@@ -2,7 +2,7 @@
 
 ![00 Raiser Trans-Am](docs/media/gundam-00-transam.gif)
 
-给 macOS Codex Desktop 的高达主题合集，基于 [HeiGe Codex Skin Studio](https://github.com/HeiGeAi/heige-codex-skin-studio)。当前已发布 **00 高达 · 双炉同步**，后续主题将以独立目录加入合集。
+给 macOS Codex Desktop 的高达主题合集，基于 [HeiGe Codex Skin Studio](https://github.com/HeiGeAi/heige-codex-skin-studio)。包含 **00 高达 · 双炉同步** 与 **自由高达 · 苍翼展开**，每个主题以独立目录维护。
 
 [下载最新版本](https://github.com/javaboomBird/codex-gundam-themes/releases/latest) · [安装步骤](#安装)
 
@@ -19,10 +19,27 @@
 | 主题 | 目录 | 状态 |
 | --- | --- | --- |
 | 00 高达 · 双炉同步 | [`themes/gundam-00-raiser/`](themes/gundam-00-raiser/) | 已发布 |
+| 自由高达 · 苍翼展开 | [`themes/gundam-freedom/`](themes/gundam-freedom/) | 新增 |
 
-每个主题保留自己的素材、来源与使用说明；本页仅列出已发布主题。当前安装入口安装并应用 00 高达。
+每个主题保留自己的素材、来源与使用说明。源码安装入口同时安装两个主题，默认应用 00 高达；可在「我的主题」中切换自由高达。已有的 `v0.1.1` 发布包仅包含 00。
 
 00 主题包含双太阳炉粒子、驾驶舱 Trans-Am 起动特写、红／粉白体积流光、深浅模式，以及两行两列的任务卡。任务卡只填入建议，不自动发送。
+
+自由主题采用经典 **ZGMF-X10A**：蓝白装甲、蓝黑双翼和金色 V 字天线，沿用 00 的四卡、驾驶舱输入区及深浅模式。悬空全武装姿态保留右手前举步枪、左臂实体盾和一伸一屈的腿部，随后五门武器分别充能、向前齐射并消散。按官方资料校准为 **肩背炮红×2、腰炮黄×2、步枪绿×1**，WebGL2 体积光包含白热光芯、对应颜色的光壳、冲击环、流动粒子和余辉。来源与动画时间点见[原作参考记录](docs/FREEDOM-REFERENCE.md)。
+
+### 自由高达预览
+
+![自由高达双翼齐射动效](docs/media/gundam-freedom-motion.gif)
+
+![自由高达浅色首页预览](docs/media/gundam-freedom-home-light.png)
+
+![自由高达深色首页与双翼光束预览](docs/media/gundam-freedom-home-dark.png)
+
+[打开自由主题独立预览](preview/freedom-preview.html)，按「待机 → SEED 爆种 → 双翼展开 → 驾驶舱多目标锁定 → 充能 → 全炮齐射 → 消散」演出，每 19 秒循环。首轮约 0.5 秒开始种子下坠，约 3 秒展开双翼、约 4.3 秒切入锁定仪表、约 8 秒进入齐射；首页与聊天页共用同一时序。点击顶部「播放齐射」可从爆种阶段重播，也可切换深浅色、页面或暂停动效。隐藏窗口或启用系统「减少动态效果」时停绘，待机、爆种和锁定阶段不持续绘制 GPU 光束。预览自包含，使用 HeiGe 同一装饰与渲染函数；任务卡会填入当前预览输入框。页面里的聊天为示例内容。上方 GIF 为独立预览的动效采样，实时演出以交互预览为准。
+
+![SEED 叶片与白化碎裂局部预览](docs/media/gundam-freedom-seed.gif)
+
+![驾驶舱多目标锁定局部预览](docs/media/gundam-freedom-lockon.gif)
 
 ## 完整动态预览
 
@@ -43,11 +60,13 @@ cd codex-gundam-themes
 ./install.command
 ```
 
-安装器会拉取 `engine.lock.json` 固定的上游提交，应用本仓库补丁，然后使用上游官方安装入口安装引擎和 00 主题。已有同名主题会先备份；其他主题保留。安装最后应用 00，**不会自动替你开启皮肤常驻**。
+安装器会拉取 `engine.lock.json` 固定的上游提交，应用本仓库补丁，然后使用上游官方安装入口安装引擎、00 和自由主题。已有同名主题会先备份；其他主题保留。安装最后应用 00，**不会自动替你开启皮肤常驻**。
 
 安装过程中如果上游稳定入口要求正常重启客户端，请先保存工作并按提示操作。不要用 `kill -9` 强杀客户端。
 
 之后在 Codex 顶部「主题 → 我的主题 → 00 高达 · 双炉同步」切换。需要下次启动继续使用时，再手动开启「皮肤常驻」。
+
+选择「主题 → 我的主题 → 自由高达 · 苍翼展开」即可应用自由主题。
 
 不修改 `app.asar`、官方 App 文件或签名。注入通过本机回环地址的 CDP 与设置服务完成，不需要 API Key，也不向外转发聊天或设置。
 
@@ -61,6 +80,13 @@ GPU 动效和原生设置同步需要本仓库的适配补丁；只复制 CSS �
 mkdir -p "$HOME/Library/Application Support/HeiGeCodexSkinStudio/themes"
 ditto themes/gundam-00-raiser "$HOME/Library/Application Support/HeiGeCodexSkinStudio/themes/gundam-00-raiser"
 "$HOME/.codex/heige-codex-skin-studio/scripts/apply.command" gundam-00-raiser
+```
+
+安装并应用自由主题：
+
+```bash
+ditto themes/gundam-freedom "$HOME/Library/Application Support/HeiGeCodexSkinStudio/themes/gundam-freedom"
+"$HOME/.codex/heige-codex-skin-studio/scripts/apply.command" gundam-freedom
 ```
 
 ## 恢复与停用
@@ -78,9 +104,16 @@ ditto themes/gundam-00-raiser "$HOME/Library/Application Support/HeiGeCodexSkinS
 ## 源码与构建
 
 - `src/theme.css`：可读的主题样式，`SCOPE` 在构建时替换为主题选择器。
+- `src/freedom.css`：自由高达的独立样式与双翼光束动效。
+- `src/freedom-motion.mjs`：可信引擎的自由演出生命周期，管理爆种、翼展、多目标锁定、充能、齐射、暂停和清理。
+- `src/freedom-renderer.mjs`：自由五炮的 WebGL2 体积光渲染器；与预览和引擎补丁使用相同源码。
 - `themes/gundam-00-raiser/assets/`：已生成的 WebP 与自制 Haro SVG；生成提示词见 `GENERATION.json`。
+- `themes/gundam-freedom/assets/`：自由高达主立绘、背景和四卡；提示词见同目录主题的 `GENERATION.json`。
+- `themes/gundam-freedom/assets/hero-fullburst-v2.webp`：按官方资料校准的悬空全武装姿态，左右翼片独立展开，五个炮口与渲染器逐一对齐。
+- `themes/gundam-freedom/assets/seed.svg`、`seed-lit.svg`、`seed-rays.svg`：按参考画面重新绘制的种子平涂、乳黄受光层与细射线场。
 - `patches/heige-gundam-support.patch`：完整引擎差异，包括 `createGnEnergyRenderer`、设置服务、窗口分类及相应测试。
 - `src/preview.template.html`：独立效果预览模板。
+- `src/freedom-preview.template.html`：自由主题整体预览模板，构建为 `preview/freedom-preview.html`。
 - `docs/media/gundam-00-transam.gif`：README 首屏自动播放的 00 主题动效演示。
 - `engine.lock.json`：补丁基准，上游版本 `5.5.18`、提交 `275384c6c7b3388959760a85decd5f46b37247d8`。
 
@@ -139,4 +172,4 @@ scripts/encode-gif.sh /path/to/gundam-00-readme.webm
 
 ---
 
-An unofficial Gundam theme collection for macOS Codex, powered by HeiGe Codex Skin Studio. Currently includes 00 Raiser with GPU volumetric Trans-Am effects and reversible native appearance sync. Code and documentation: MIT. Fan artwork, demo GIFs and embedded assets: personal, non-commercial use; character and trademark rights remain with their respective owners.
+An unofficial Gundam theme collection for macOS Codex, powered by HeiGe Codex Skin Studio. Includes 00 Raiser with GPU volumetric Trans-Am effects and Freedom Gundam with blue wing glow, beam effects and reversible native appearance sync. Code and documentation: MIT. Fan artwork, demo GIFs and embedded assets: personal, non-commercial use; character and trademark rights remain with their respective owners.
